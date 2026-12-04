@@ -33,7 +33,8 @@ class RemotePeer(context: Context, turn: TurnConfig?, val listener: Listener, pr
         fun onDisplay(id: String)
         fun onFailure(reason: String)
         fun onRoute(route: String)
-        fun onTextState(state: TextState)
+        fun onImeSupport(supported: Boolean)
+        fun onKeyboardFocus(seq: Long, editable: Boolean)
     }
 
     private val app = context.applicationContext
@@ -46,20 +47,8 @@ class RemotePeer(context: Context, turn: TurnConfig?, val listener: Listener, pr
     private var view: SurfaceViewRenderer? = null
     private var reliable: DataChannel? = null
     private var pointer: DataChannel? = null
-    private var data: DataChannel? = null
-    private val textTimeout = Runnable { textTransfer.timeout() }
-    private val textTransfer: TextTransfer = TextTransfer(
-        write = { bytes ->
-            val channel = data
-            !closed && channel != null && channel.state() == DataChannel.State.OPEN &&
-                channel.bufferedAmount() < 65536L && channel.send(DataChannel.Buffer(ByteBuffer.wrap(bytes), true))
-        },
-        report = { state ->
-            main.removeCallbacks(textTimeout)
-            if (state == TextState.SENDING) main.postDelayed(textTimeout, 8_000)
-            listener.onTextState(state)
-        }
-    )
+    private var visible = true
+    private var renderGeneration = 0
     private var closed = false
     private var offered = false
     private var answering = false
@@ -93,10 +82,6 @@ class RemotePeer(context: Context, turn: TurnConfig?, val listener: Listener, pr
                 ordered = false
                 maxRetransmits = 0
             })
-            if (control) {
-                data = pc.createDataChannel("doujiao-data", DataChannel.Init())
-                data?.registerObserver(transferObserver)
-            }
             main.postDelayed(timeout, 30_000L)
             pc.createOffer(Sdp(created = { offer ->
                 pc.setLocalDescription(Sdp(applied = {
@@ -140,8 +125,6 @@ class RemotePeer(context: Context, turn: TurnConfig?, val listener: Listener, pr
         val root = egl ?: return
         view?.let(::detach)
         view = renderer
-        main.removeCallbacks(timeout)
-        main.postDelayed(timeout, 30_000L)
         try {
             renderer.init(root.eglBaseContext, object : RendererCommon.RendererEvents {
                 override fun onFirstFrameRendered() = Unit
@@ -153,17 +136,38 @@ class RemotePeer(context: Context, turn: TurnConfig?, val listener: Listener, pr
                 }
             })
             renderer.setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FIT)
-            // The resolution callback can precede surface creation. Wait for a draw, without copying pixels.
-            renderer.addFrameListener({
-                post {
-                    if (view !== renderer) return@post
-                    hasFrame = true
-                    checkConnected()
-                }
-            }, 0f)
-            video?.addSink(renderer)
+            if (visible) startRendering(renderer)
         } catch (_: RuntimeException) {
             fail("无法显示桌面画面")
+        }
+    }
+
+    private fun startRendering(renderer: SurfaceViewRenderer) {
+        val current = ++renderGeneration
+        main.removeCallbacks(timeout)
+        main.postDelayed(timeout, 30_000L)
+        // Resume input only after an actual draw for this foreground interval.
+        renderer.addFrameListener({
+            post {
+                if (view !== renderer || !visible || renderGeneration != current) return@post
+                hasFrame = true
+                checkConnected()
+            }
+        }, 0f)
+        video?.addSink(renderer)
+    }
+
+    fun setVisible(active: Boolean) {
+        if (closed || visible == active) return
+        visible = active
+        if (!active) {
+            ++renderGeneration
+            main.removeCallbacks(timeout)
+            listener.onDetached()
+            hasFrame = false
+            view?.let { video?.removeSink(it) }
+        } else {
+            view?.let(::startRendering)
         }
     }
 
@@ -172,7 +176,7 @@ class RemotePeer(context: Context, turn: TurnConfig?, val listener: Listener, pr
         if (!closed) listener.onDetached()
         view = null
         hasFrame = false
-        video?.removeSink(renderer)
+        if (visible) video?.removeSink(renderer)
         renderer.release()
     }
 
@@ -193,22 +197,6 @@ class RemotePeer(context: Context, turn: TurnConfig?, val listener: Listener, pr
         }
     }
 
-    fun sendText(value: String): Boolean =
-        control && !closed && channelOpen && hasFrame && displayId != null && textTransfer.send(value)
-
-    private val transferObserver = object : DataChannel.Observer {
-        override fun onBufferedAmountChange(previous: Long) = Unit
-        override fun onStateChange() = post {
-            if (data?.state() == DataChannel.State.OPEN) textTransfer.open() else textTransfer.close()
-        }
-        override fun onMessage(buffer: DataChannel.Buffer) {
-            if (!buffer.binary || buffer.data.remaining() !in 6..1024) return
-            val bytes = ByteArray(buffer.data.remaining())
-            buffer.data.get(bytes)
-            post { textTransfer.receive(bytes) }
-        }
-    }
-
     private val channelObserver = object : DataChannel.Observer {
         override fun onBufferedAmountChange(previous: Long) = Unit
 
@@ -226,9 +214,15 @@ class RemotePeer(context: Context, turn: TurnConfig?, val listener: Listener, pr
         override fun onMessage(buffer: DataChannel.Buffer) {
             // The native buffer is valid only until this callback returns.
             if (buffer.binary || buffer.data.remaining() !in 1..4096) return
-            val id = PeerWire.display(Charsets.UTF_8.decode(buffer.data).toString()) ?: return
+            val notice = PeerWire.notice(Charsets.UTF_8.decode(buffer.data).toString()) ?: return
+            val id = notice.displayId
             post {
+                if (notice is PeerNotice.Focus) {
+                    if (control && id == displayId && visible && hasFrame) listener.onKeyboardFocus(notice.seq, notice.editable)
+                    return@post
+                }
                 if (displayId == null) {
+                    listener.onImeSupport(control && notice is PeerNotice.Display && notice.imeText)
                     displayId = id
                     listener.onDisplay(id)
                 } else if (displayId != id) {
@@ -324,10 +318,7 @@ class RemotePeer(context: Context, turn: TurnConfig?, val listener: Listener, pr
         main.removeCallbacks(pollStats)
         view?.let(::detach)
         reliable?.unregisterObserver()
-        data?.unregisterObserver()
-        textTransfer.close()
-        listOfNotNull(data, pointer, reliable).forEach { it.close(); it.dispose() }
-        data = null
+        listOfNotNull(pointer, reliable).forEach { it.close(); it.dispose() }
         reliable = null
         pointer = null
         video = null

@@ -7,47 +7,69 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.doujiao.remote.input.InputSender
 import com.doujiao.remote.input.MouseMode
-import com.doujiao.remote.media.TextState
-import com.doujiao.remote.media.TextTransfer
+import androidx.compose.ui.viewinterop.AndroidView
+import com.doujiao.remote.input.ImeView
 
-private enum class Panel(val title: String) { KEYS("快捷键"), TEXT("文字"), HELP("手势") }
+private enum class Panel { KEYS, HELP }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ControlBar(
-    sender: InputSender, mode: MouseMode, textState: TextState,
-    sendText: (String) -> Boolean, onMode: (MouseMode) -> Unit
+    sender: InputSender, mode: MouseMode, unicode: Boolean, keyboardOpen: Boolean,
+    keyboard: (Boolean) -> Unit, onMode: (MouseMode) -> Unit
 ) = key(sender) {
     var panel by remember { mutableStateOf<Panel?>(null) }
-    BackHandler(enabled = panel != null) { panel = null }
-    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 4.dp)) {
-        val wide = maxWidth >= 520.dp
-        val compact = wide && panel == Panel.TEXT && maxHeight < 180.dp
-        Column {
-            if (!compact) Row(Modifier.fillMaxWidth()) {
-                MouseMode.entries.forEach { option ->
-                    ToolKey(option.title, mode == option) {
-                        panel = null
-                        onMode(option)
-                    }
-                }
-                Panel.entries.forEach { option ->
-                    ToolKey(option.title, panel == option) { panel = option.takeUnless { panel == it } }
+    var error by remember { mutableStateOf(false) }
+    BackHandler(enabled = keyboardOpen || panel != null) {
+        if (keyboardOpen) keyboard(false) else panel = null
+    }
+    Column(Modifier.fillMaxWidth().padding(horizontal = 4.dp)) {
+        Row(Modifier.fillMaxWidth()) {
+            MouseMode.entries.forEach { option ->
+                ToolKey(option.title, mode == option) {
+                    keyboard(false)
+                    panel = null
+                    onMode(option)
                 }
             }
+            ToolKey("快捷键", !keyboardOpen && panel == Panel.KEYS) {
+                keyboard(false)
+                panel = Panel.KEYS.takeUnless { panel == it && !keyboardOpen }
+            }
+            ToolKey(if (keyboardOpen) "收起" else "键盘", keyboardOpen) {
+                panel = null
+                keyboard(!keyboardOpen)
+            }
+            ToolKey("手势", !keyboardOpen && panel == Panel.HELP) {
+                keyboard(false)
+                panel = Panel.HELP.takeUnless { panel == it && !keyboardOpen }
+            }
+        }
+        if (keyboardOpen) {
+            val imeVisible = WindowInsets.isImeVisible
+            var shown by remember { mutableStateOf(false) }
+            LaunchedEffect(imeVisible) {
+                if (imeVisible) shown = true else if (shown) keyboard(false)
+            }
+            LaunchedEffect(Unit) { panel = null; error = false }
+            AndroidView(
+                factory = { context -> ImeView(context, sender, unicode) { error = true } },
+                modifier = Modifier.size(1.dp),
+                onRelease = { it.dismiss() }
+            )
+            if (!unicode) Hint("电脑端版本较旧，仅支持英文按键。升级电脑端可直接输入中文。")
+            else if (error) Hint("部分文字未能发送，请检查连接或分段输入。")
+        } else {
             key(panel) {
                 Column(Modifier.heightIn(max = 260.dp).verticalScroll(rememberScrollState())) {
                     when (panel) {
                         Panel.KEYS -> Shortcuts(sender)
-                        Panel.TEXT -> TextEntry(sender, textState, sendText, wide, compact)
-                        Panel.HELP -> Hint("轻点左击，长按松开右击，双击后按住拖动。双指并拢或张开缩放，同向滑动滚动电脑窗口。「平移」只移动手机上的画面。")
+                        Panel.HELP -> Hint("点按模式下，轻点左击，单指滑动平移，长按右击，双击后按住拖动。双指捏合以画面中心缩放，同向滑动滚动电脑窗口。点输入框弹出键盘，未弹出时点「键盘」。")
                         null -> Unit
                     }
                 }
@@ -128,79 +150,5 @@ private fun Shortcuts(sender: InputSender) {
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun TextEntry(
-    sender: InputSender, state: TextState, sendText: (String) -> Boolean, wide: Boolean, compact: Boolean
-) {
-    var text by remember { mutableStateOf("") }
-    var submitted by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf(false) }
-    val focus = remember { FocusRequester() }
-    val focusManager = LocalFocusManager.current
-    LaunchedEffect(Unit) { focus.requestFocus() }
-    LaunchedEffect(state) {
-        if (state == TextState.OFF || state == TextState.UNCONFIRMED) submitted = false
-    }
-    val ready = state == TextState.READY || state == TextState.DELIVERED
-    val paste = submitted && state == TextState.DELIVERED
-    val direct = text.length in 1..InputSender.MAX_TEXT_LENGTH && text.all { it in ' '..'~' }
-    val tooLong = text.length > TextTransfer.MAX_TEXT
-    val field: @Composable (Modifier) -> Unit = { modifier -> TextField(
-        value = text, onValueChange = {
-            text = it
-            submitted = false
-            error = false
-        },
-        modifier = modifier.focusRequester(focus), maxLines = if (wide) 2 else 3,
-        placeholder = { Text("在手机上输入文字，支持中文和换行") }, isError = tooLong
-    ) }
-    val hint = when {
-        tooLong -> "文字过长，请分段发送，每次最多 ${TextTransfer.MAX_TEXT} 个字符。"
-        error -> "未能完整发送，请检查连接和电脑输入框。"
-        state == TextState.SENDING -> "正在发送，请稍候…"
-        state == TextState.UNCONFIRMED -> "无法确认接收，请检查电脑剪贴板，必要时重新连接。"
-        state == TextState.OFF -> "短英文可直接输入。中文需重新连接，在电脑勾选「允许接收 → 剪贴板文字」。"
-        paste -> "电脑已收到消息，请确认剪贴板内容和输入位置后点「粘贴」。"
-        else -> "发送会覆盖电脑剪贴板。最多 32 个英文、数字或半角符号可直接输入。"
-    }
-    val actions: @Composable () -> Unit = {
-        Row(Modifier.fillMaxWidth()) {
-            ToolKey("直接输入", enabled = direct && !submitted && state != TextState.SENDING) {
-                error = !sender.typeText(text)
-                if (!error) {
-                    text = ""
-                    focusManager.clearFocus()
-                }
-            }
-            ToolKey("发到剪贴板", selected = ready && !paste, enabled = ready && !paste && text.isNotEmpty() && !tooLong) {
-                submitted = sendText(text)
-                error = !submitted
-            }
-            ToolKey("粘贴", selected = paste, enabled = paste) {
-                error = !sender.chord("KeyV", setOf("Control"))
-                if (!error) {
-                    text = ""
-                    submitted = false
-                    focusManager.clearFocus()
-                }
-            }
-            if (compact) ToolKey("收起") { focusManager.clearFocus() }
-        }
-    }
-    if (wide) {
-        Row(Modifier.fillMaxWidth()) {
-            field(Modifier.weight(.42f))
-            Column(Modifier.weight(.58f)) {
-                actions()
-                Hint(hint)
-            }
-        }
-    } else {
-        field(Modifier.fillMaxWidth())
-        Hint(hint)
-        actions()
     }
 }

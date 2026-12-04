@@ -139,6 +139,29 @@ class GestureIntegrationTest {
         }
         rule.runOnIdle {
             assertTrue(viewport.zoom > 1f)
+            val center = requireNotNull(viewport.toRemote(viewport.width / 2f, viewport.height / 2f))
+            assertEquals(.5f, center.first, .000001f)
+            assertEquals(.5f, center.second, .000001f)
+            assertTrue(sent.isEmpty())
+        }
+    }
+
+    @Test fun unevenPinchAndSingleFingerPanDoNotSendMouseInput() {
+        surface.performTouchInput {
+            down(0, center - Offset(180f, 0f))
+            down(1, center - Offset(80f, 0f))
+            updatePointerTo(1, center + Offset(120f, 0f))
+            move()
+            up(0)
+            up(1)
+        }
+        rule.runOnIdle {
+            assertEquals(3f, viewport.zoom, .01f)
+            assertEquals(0f, viewport.dx, .01f)
+        }
+        surface.performTouchInput { down(center); moveBy(Offset(105f, 0f)); up() }
+        rule.runOnIdle {
+            assertTrue(viewport.dx > 0f)
             assertTrue(sent.isEmpty())
         }
     }

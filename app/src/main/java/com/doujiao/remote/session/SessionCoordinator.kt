@@ -69,6 +69,10 @@ class SessionCoordinator(
         }
     }
 
+    fun onBackground() {
+        if (waiting) end("已切到后台，协助请求已取消")
+    }
+
     fun end(message: String, notifyPeer: Boolean = true) {
         val request = active ?: return
         if (ending) return

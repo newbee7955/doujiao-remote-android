@@ -11,7 +11,6 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import com.doujiao.remote.normalizeDeviceCode
 import com.doujiao.remote.media.RemotePeer
-import com.doujiao.remote.media.TextState
 import com.doujiao.remote.input.InputSender
 import com.doujiao.remote.input.inputEnabled
 import com.doujiao.remote.signal.SignalClient
@@ -35,10 +34,11 @@ class RemoteModel(app: Application) : AndroidViewModel(app) {
     private var client: SignalClient? = null
     private var generation = 0
     private var turn: TurnConfig? = null
-    var textState by mutableStateOf(TextState.OFF)
+    var unicodeInput by mutableStateOf(false)
         private set
-
-    fun sendText(value: String) = allowInput && peer?.sendText(value) == true
+    var keyboardOpen by mutableStateOf(false)
+        private set
+    fun keyboard(open: Boolean) { keyboardOpen = open && allowInput }
     private var cancelDisplayTimeout: (() -> Unit)? = null
     var peer by mutableStateOf<RemotePeer?>(null)
         private set
@@ -59,7 +59,10 @@ class RemoteModel(app: Application) : AndroidViewModel(app) {
         focused, display != null && frame.first > 0 && frame.second > 0, ready)
 
     fun focus(active: Boolean) {
-        if (!active) input?.release()
+        if (!active) {
+            keyboardOpen = false
+            input?.release()
+        }
         focused = active
     }
 
@@ -106,8 +109,11 @@ class RemoteModel(app: Application) : AndroidViewModel(app) {
                 display = id
             }
             override fun onRoute(route: String) { this@RemoteModel.route = route }
-            override fun onTextState(state: TextState) {
-                if (session.active === request) textState = state
+            override fun onImeSupport(supported: Boolean) {
+                if (session.active === request) unicodeInput = supported
+            }
+            override fun onKeyboardFocus(seq: Long, editable: Boolean) {
+                if (session.active === request && allowInput && input?.acceptFocusHint(seq) == true) keyboard(editable)
             }
             override fun onFailure(reason: String) {
                 if (session.active === request) session.end(reason)
@@ -139,7 +145,8 @@ class RemoteModel(app: Application) : AndroidViewModel(app) {
         input = null
         peer?.close()
         peer = null
-        textState = TextState.OFF
+        unicodeInput = false
+        keyboardOpen = false
         waiting = false
         controlling = false
         ready = false
@@ -201,7 +208,8 @@ class RemoteModel(app: Application) : AndroidViewModel(app) {
 
     fun onBackground() {
         focus(false)
-        session.end(if (waiting) "已切到后台，协助请求已取消" else "已切到后台，本次协助已结束")
+        session.onBackground()
+        peer?.setVisible(false)
     }
 
     fun shutdown(reason: String = "信令已断开", notifyPeer: Boolean = true) {

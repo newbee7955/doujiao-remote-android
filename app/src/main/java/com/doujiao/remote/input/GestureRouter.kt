@@ -2,7 +2,6 @@ package com.doujiao.remote.input
 
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.calculateCentroid
 import androidx.compose.foundation.gestures.calculateCentroidSize
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
@@ -12,7 +11,7 @@ import com.doujiao.remote.media.Viewport
 import kotlin.math.abs
 import kotlin.math.hypot
 
-enum class MouseMode(val title: String) { PAD("触控板"), DIRECT("点按"), PAN("平移") }
+enum class MouseMode(val title: String) { DIRECT("点按"), PAD("触控板") }
 internal enum class TwoFinger { NONE, ZOOM, SCROLL }
 
 internal class ScrollRemainder {
@@ -87,7 +86,6 @@ suspend fun PointerInputScope.routeGestures(
                     dragging = false
                     multi = true
                     if (event.changes.count { it.previousPressed && it.pressed } >= 2) {
-                        val center = event.calculateCentroid(useCurrent = false) - pan
                         val step = event.calculatePan()
                         val zoom = event.calculateZoom()
                         pan += step
@@ -95,7 +93,7 @@ suspend fun PointerInputScope.routeGestures(
                         growth += event.calculateCentroidSize(false) * (zoom - 1)
                         val action = lock.decide(pan.x, pan.y, growth, slop)
                         when (action) {
-                            TwoFinger.ZOOM -> update(v.transform(scale, center.x, center.y, pan.x, pan.y))
+                            TwoFinger.ZOOM -> update(v.centerZoom(scale))
                             TwoFinger.SCROLL -> if (start != null) {
                                 // One Windows wheel notch per 60 dp. Ignore small cross-axis jitter.
                                 val dx = if (abs(pan.x) < abs(pan.y) * .25f) 0f else pan.x
@@ -110,18 +108,18 @@ suspend fun PointerInputScope.routeGestures(
                             scale = 1f
                         }
                     }
-                } else if (!multi && start != null && change != null) {
+                } else if (!multi && change != null && (start != null || mode == MouseMode.DIRECT)) {
                     val delta = change.position - change.previousPosition
                     if (!moved && (change.position - down.position).getDistance() > slop) {
                         moved = true
-                        if (second) {
+                        if (second && start != null) {
                             sender.button(point.first, point.second, true)
                             dragging = true
                         }
                     }
                     if (moved && delta != Offset.Zero) {
                         if (mode == MouseMode.DIRECT && !dragging) {
-                            update(v.transform(1f, 0f, 0f, delta.x, delta.y))
+                            update(v.pan(delta.x, delta.y))
                         } else {
                             point = if (mode == MouseMode.PAD)
                                 v.visible(moveCursor(point, delta.x, delta.y, v.renderedWidth, v.renderedHeight))
@@ -132,11 +130,11 @@ suspend fun PointerInputScope.routeGestures(
                     }
                     if (!change.pressed) {
                         if (dragging) sender.button(point.first, point.second, false)
-                        else if (!moved) {
+                        else if (!moved && start != null) {
                             val right = change.uptimeMillis - down.uptimeMillis >= viewConfiguration.longPressTimeoutMillis
                             setCursor(point)
                             sender.button(point.first, point.second, true, right)
-                            sender.button(point.first, point.second, false, right)
+                            sender.button(point.first, point.second, false, right, keyboardHint = !right)
                             if (!right) {
                                 previous = down.position
                                 lastTap = change.uptimeMillis

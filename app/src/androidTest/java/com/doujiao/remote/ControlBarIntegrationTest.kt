@@ -7,7 +7,9 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import com.doujiao.remote.input.InputSender
 import com.doujiao.remote.input.MouseMode
-import com.doujiao.remote.media.TextState
+import android.view.KeyEvent
+import android.view.inputmethod.EditorInfo
+import com.doujiao.remote.input.ImeView
 import com.doujiao.remote.ui.ControlBar
 import com.google.gson.JsonParser
 import org.junit.Assert.*
@@ -19,21 +21,19 @@ class ControlBarIntegrationTest {
     @get:Rule val rule = createAndroidComposeRule<MainActivity>()
     private val keys = mutableListOf<String>()
     private val transfers = mutableListOf<String>()
-    private val permission = mutableStateOf(TextState.OFF)
+    private val open = mutableStateOf(false)
 
     @Before fun showToolbar() {
         val sender = InputSender({ true }, { "42" }, { raw, _ ->
             val event = JsonParser.parseString(raw).asJsonObject
-            if (event["pressed"].asBoolean) keys.add(event["code"].asString)
+            if (event["type"]?.asString == "text") transfers.add(event["text"].asString)
+            if (event["pressed"]?.asBoolean == true) keys.add(event["code"].asString)
             true
         }, { _, _ -> {} })
         rule.runOnUiThread {
             rule.activity.setContent {
                 MaterialTheme {
-                    ControlBar(sender, MouseMode.PAD, permission.value, {
-                        permission.value = TextState.SENDING
-                        transfers.add(it)
-                    }) {}
+                    ControlBar(sender, MouseMode.DIRECT, true, open.value, { open.value = it }) {}
                 }
             }
         }
@@ -54,48 +54,42 @@ class ControlBarIntegrationTest {
         }
     }
 
-    @Test fun noClipboardGrantStillAllowsShortEnglish() {
-        tap("文字")
-        val field = rule.onNode(hasSetTextAction())
-        field.performTextInput("中文")
-        rule.onNodeWithText("发到剪贴板").assertIsNotEnabled()
-        rule.onNodeWithText("直接输入").assertIsNotEnabled()
-        field.performTextReplacement("ab1")
-        tap("直接输入")
+    @Test fun keyboardHasNoEditorAndSendsOnlyCommittedText() {
+        rule.onNodeWithText("平移").assertDoesNotExist()
+        tap("键盘")
+        rule.onNode(hasSetTextAction()).assertDoesNotExist()
+        rule.onNodeWithText("收起").assertIsDisplayed()
         rule.runOnIdle {
+            val target = rule.activity.currentFocus as ImeView
+            val ime = target.onCreateInputConnection(EditorInfo())
+            ime.setComposingText("ni", 1)
+            ime.setComposingText("nihao", 1)
             assertTrue(transfers.isEmpty())
-            assertEquals(listOf("KeyA", "KeyB", "Digit1"), keys)
+            ime.commitText("你好🙂", 1)
+            ime.finishComposingText()
+            ime.setComposingText("测试", 1)
+            ime.finishComposingText()
+            ime.deleteSurroundingText(1, 0)
+            ime.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER))
+            ime.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER))
+            assertEquals(listOf("你好🙂", "测试"), transfers)
+            assertEquals(listOf("Backspace", "Enter"), keys)
         }
     }
 
-    @Test fun unicodeIsSentOnceAndPasteRequiresAnotherTap() {
-        rule.runOnIdle { permission.value = TextState.READY }
-        tap("文字")
-        val text = "你好，手机🙂\n第二行"
-        rule.onNode(hasSetTextAction()).performTextInput(text)
-        tap("发到剪贴板")
-        rule.onNodeWithText("粘贴").assertIsNotEnabled()
+    @Test fun focusHintOpensKeyboardAndClosingDropsDraft() {
+        rule.runOnIdle { open.value = true }
+        rule.onNodeWithText("收起").assertIsDisplayed()
+        val connection = rule.runOnIdle {
+            val ime = (rule.activity.currentFocus as ImeView).onCreateInputConnection(EditorInfo())
+            ime.setComposingText("unfinished", 1)
+            ime
+        }
+        tap("收起")
         rule.runOnIdle {
-            assertEquals(listOf(text), transfers)
+            assertFalse(connection.commitText("late", 1))
             assertTrue(keys.isEmpty())
-            permission.value = TextState.DELIVERED
+            assertTrue(transfers.isEmpty())
         }
-        rule.waitForIdle()
-        assertTrue(keys.isEmpty())
-        tap("粘贴")
-        rule.runOnIdle { assertEquals(listOf("ControlLeft", "KeyV"), keys) }
-        rule.onNodeWithText("粘贴").assertIsNotEnabled()
-    }
-
-    @Test fun editedTextCannotPasteAnEarlierTransfer() {
-        rule.runOnIdle { permission.value = TextState.READY }
-        tap("文字")
-        val field = rule.onNode(hasSetTextAction())
-        field.performTextInput("第一段")
-        tap("发到剪贴板")
-        field.performTextReplacement("第二段")
-        rule.runOnIdle { permission.value = TextState.DELIVERED }
-        rule.onNodeWithText("粘贴").assertIsNotEnabled()
-        rule.runOnIdle { assertTrue(keys.isEmpty()) }
     }
 }

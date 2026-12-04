@@ -3,12 +3,25 @@ package com.doujiao.remote.media
 import com.doujiao.remote.signal.TurnConfig
 import com.google.gson.JsonParser
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Test
 import org.webrtc.IceCandidate
 import org.webrtc.RTCStats
 
 class PeerWireTest {
+    @Test fun onlyExplicitImeAndTypedClickFeedbackAreAccepted() {
+        val old = """{"kind":"control","action":"display","displayId":"42"}"""
+        assertFalse((PeerWire.notice(old) as PeerNotice.Display).imeText)
+        val hint = """{"kind":"control","action":"keyboard-focus","displayId":"42","seq":3,"editable":true}"""
+        val focus = PeerWire.notice(hint) as PeerNotice.Focus
+        assertTrue(focus.editable)
+        assertEquals(3L, focus.seq)
+        assertNull(PeerWire.notice(hint.replace("true", "\"true\"")))
+        assertNull(PeerWire.notice(hint.replace(":3", ":-1")))
+        assertNull(PeerWire.notice(hint.replace("42", "invalid")))
+    }
     private fun json(raw: String) = JsonParser.parseString(raw).asJsonObject
 
     @Test fun desktopOfferAndTrickleEnvelopes() {

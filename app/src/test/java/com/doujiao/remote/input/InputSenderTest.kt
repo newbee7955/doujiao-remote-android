@@ -27,6 +27,33 @@ class InputSenderTest {
     })
     private val input = sender()
 
+    @Test fun unicodeCommitsRespectGateAndNeverSplitSurrogatePairs() {
+        val text = "中".repeat(255) + "🙂\n你好"
+        assertTrue(input.commitText(text, true))
+        assertEquals(2, sent.size)
+        assertTrue(sent.all { it["type"].asString == "text" && it["text"].asString.length <= 256 })
+        assertEquals(255, sent[0]["text"].asString.length)
+        assertEquals(text, sent.joinToString("") { it["text"].asString })
+        assertFalse(input.commitText("中文", false))
+        assertFalse(input.commitText("a\u0000", true))
+        allowed = false
+        assertFalse(input.commitText("新", true))
+        assertEquals(2, sent.size)
+    }
+
+    @Test fun onlyTheLastCompletedTapCanOpenTheImeOnce() {
+        input.button(.2f, .3f, true)
+        input.button(.2f, .3f, false, keyboardHint = true)
+        assertTrue(sent.last()["keyboardHint"].asBoolean)
+        assertFalse(input.acceptFocusHint(1L))
+        assertTrue(input.acceptFocusHint(2L))
+        assertFalse(input.acceptFocusHint(2L))
+        input.button(.4f, .3f, true)
+        input.button(.4f, .3f, false, keyboardHint = true)
+        input.release()
+        assertFalse(input.acceptFocusHint(4L))
+    }
+
     @Test fun shortcutsSupportWinAndReportFailures() {
         assertTrue(input.chord("KeyD", setOf("Win")))
         assertEquals(listOf("MetaLeft", "KeyD", "KeyD", "MetaLeft"), sent.map { it["code"].asString })

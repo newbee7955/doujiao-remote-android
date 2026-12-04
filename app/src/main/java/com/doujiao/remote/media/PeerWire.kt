@@ -7,6 +7,11 @@ import org.webrtc.RTCStats
 import kotlin.math.roundToInt
 
 /** One offer per approved session. The first ICE generation includes both direct and TURN routes. */
+internal sealed class PeerNotice(val displayId: String) {
+    class Display(id: String, val imeText: Boolean) : PeerNotice(id)
+    class Focus(id: String, val seq: Long, val editable: Boolean) : PeerNotice(id)
+}
+
 internal object PeerWire {
     private val displayId = Regex("-?[0-9]{1,15}")
 
@@ -57,10 +62,22 @@ internal object PeerWire {
         return IceCandidate(ice.text("sdpMid") ?: "", index, line)
     }
 
-    fun display(json: String): String? {
+    fun display(json: String) = (notice(json) as? PeerNotice.Display)?.displayId
+
+    fun notice(json: String): PeerNotice? {
         val msg = runCatching { JsonParser.parseString(json).asJsonObject }.getOrNull() ?: return null
-        if (msg.text("kind") != "control" || msg.text("action") != "display") return null
-        return msg.text("displayId")?.takeIf(displayId::matches)
+        if (msg.text("kind") != "control") return null
+        val id = msg.text("displayId")?.takeIf(displayId::matches) ?: return null
+        fun flag(name: String) = msg[name]?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isBoolean }?.asBoolean
+        return when (msg.text("action")) {
+            "display" -> PeerNotice.Display(id, flag("imeText") == true)
+            "keyboard-focus" -> {
+                val seq = msg["seq"]?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }
+                    ?.asString?.toLongOrNull()?.takeIf { it > 0 } ?: return null
+                PeerNotice.Focus(id, seq, flag("editable") ?: return null)
+            }
+            else -> null
+        }
     }
 
     private fun selectedPair(reports: Map<String, RTCStats>): RTCStats? {

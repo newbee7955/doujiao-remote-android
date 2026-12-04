@@ -31,16 +31,26 @@ data class Viewport(
         return if (nx in 0f..1f && ny in 0f..1f) nx to ny else null
     }
 
-    fun transform(scale: Float, cx: Float, cy: Float, panX: Float, panY: Float): Viewport {
+    fun centerZoom(scale: Float) = transform(scale, 0f, 0f)
+    fun pan(x: Float, y: Float) = transform(1f, x, y)
+
+    // Opening the IME, the shortcut panel or a new video resolution must not reset the crop.
+    fun refit(fit: Viewport): Viewport {
+        if (renderedWidth <= 0 || renderedHeight <= 0) return fit
+        val resized = fit.centerZoom(zoom)
+        return resized.pan(dx / renderedWidth * resized.renderedWidth, dy / renderedHeight * resized.renderedHeight)
+    }
+
+    private fun transform(scale: Float, panX: Float, panY: Float): Viewport {
         val next = (zoom * scale).coerceIn(1f, 5f)
         val factor = next / zoom
-        fun bounded(offset: Float, focus: Float, pan: Float, view: Int, base: Float): Float {
+        fun bounded(offset: Float, pan: Float, view: Int, base: Float): Float {
             val limit = max(0f, (base * next - view) / 2)
             if (limit == 0f) return 0f
-            return (offset * factor + (focus - view / 2f) * (1f - factor) + pan).coerceIn(-limit, limit)
+            return (offset * factor + pan).coerceIn(-limit, limit)
         }
-        return copy(zoom = next, dx = bounded(dx, cx, panX, width, baseWidth),
-            dy = bounded(dy, cy, panY, height, baseHeight))
+        return copy(zoom = next, dx = bounded(dx, panX, width, baseWidth),
+            dy = bounded(dy, panY, height, baseHeight))
     }
 
     companion object {

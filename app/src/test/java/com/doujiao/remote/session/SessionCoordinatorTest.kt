@@ -39,6 +39,25 @@ class SessionCoordinatorTest {
         }
     }
 
+    @Test fun backgroundCancelsOnlyPendingRequestsAndHonorsDesktopDisconnect() {
+        val pending = request()
+        session.onBackground()
+        session.receive("session-response", peer, pending)
+        assertNull(session.active)
+        assertTrue(grants.isEmpty())
+        val approved = request()
+        session.receive("session-response", peer, approved)
+        val same = session.active
+        session.onBackground()
+        session.onBackground()
+        assertNotNull(same)
+        assertSame(same, session.active)
+        assertEquals(listOf("session-request", "disconnect", "session-request"), outgoing.map { it.first })
+        session.receive("disconnect", peer, approved)
+        assertNull(session.active)
+        assertEquals(2, ends.size)
+    }
+
     @Test fun declineAndCancelIgnoreLateApproval() {
         val cancelled = request()
         session.end("cancel")

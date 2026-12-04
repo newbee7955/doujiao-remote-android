@@ -57,6 +57,11 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        model.peer?.setVisible(true)
+    }
+
     override fun onStop() {
         if (!isChangingConfigurations) model.onBackground()
         super.onStop()
@@ -175,7 +180,7 @@ private fun ConnectionScreen(model: RemoteModel) {
                             }
                         }
                         if (control) Text(
-                            "想用手机输入中文，请让电脑在授权时勾选「允许接收 → 剪贴板文字」。",
+                            "点电脑上的输入框即可打字。切到后台会暂停输入，返回后继续控制。",
                             Modifier.padding(bottom = 12.dp), style = MaterialTheme.typography.bodySmall
                         )
                         Button(

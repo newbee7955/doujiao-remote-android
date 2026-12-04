@@ -14,6 +14,8 @@ class InputSender(
     private var closed = false
     private var screen: String? = null
     private var sequence = 0L
+    private var focusSeq: Long? = null
+    private var focusDeadline = 0L
     private var needsRelease = false
     private val pressedButtons = mutableSetOf<String>()
     private var latest: Pair<Float, Float>? = null
@@ -76,7 +78,8 @@ class InputSender(
         cancelTimer = null
     }
 
-    fun button(x: Float, y: Float, pressed: Boolean, right: Boolean = false) {
+    fun button(x: Float, y: Float, pressed: Boolean, right: Boolean = false, keyboardHint: Boolean = false) {
+        focusSeq = null
         cancelMotion()
         val name = if (right) "right" else "left"
         if (pressed == (name in pressedButtons)) return
@@ -88,10 +91,40 @@ class InputSender(
             position("pointer-button", x, y)
             addProperty("button", name)
             addProperty("pressed", pressed)
+            if (keyboardHint && !right && !pressed) addProperty("keyboardHint", true)
         }
         if (sent) {
+            if (keyboardHint && !right && !pressed) {
+                focusSeq = sequence
+                focusDeadline = System.nanoTime() + 2_000_000_000L
+            }
             if (pressed) pressedButtons.add(name) else pressedButtons.remove(name)
         } else if (!pressed) release()
+    }
+
+    fun acceptFocusHint(seq: Long): Boolean {
+        if (focusSeq != seq || target() == null || System.nanoTime() > focusDeadline) return false
+        focusSeq = null
+        return true
+    }
+
+    fun commitText(value: String, unicode: Boolean): Boolean {
+        if (target() == null || value.length !in 1..8192 || !Charsets.UTF_8.newEncoder().canEncode(value) ||
+            value.any { (it < ' ' && it !in "\t\n\r") || it == '\u007f' }) return false
+        val text = value.replace("\r\n", "\n")
+        if (text == "\n" || text == "\r") return chord("Enter")
+        if (!unicode) return typeText(text)
+        var start = 0
+        while (start < text.length) {
+            var end = minOf(start + 256, text.length)
+            if (text[end - 1].isHighSurrogate()) --end
+            if (!emit {
+                addProperty("type", "text")
+                addProperty("text", text.substring(start, end))
+            }) return false
+            start = end
+        }
+        return true
     }
 
     fun wheel(x: Float, y: Float, dx: Float, dy: Float) {
@@ -144,6 +177,7 @@ class InputSender(
 
     /** Invoke before revoking the gate. The host releases every held key and button atomically. */
     fun release() {
+        focusSeq = null
         cancelMotion()
         pressedButtons.clear()
         if (!needsRelease) return

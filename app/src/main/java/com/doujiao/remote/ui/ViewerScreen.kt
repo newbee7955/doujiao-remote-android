@@ -53,8 +53,10 @@ fun ViewerScreen(model: RemoteModel, peer: RemotePeer) {
     val fit = remember(area, model.frame) {
         Viewport.fit(area.width, area.height, model.frame.first, model.frame.second)
     }
-    var viewport by remember(fit) { mutableStateOf(fit) }
-    var mode by remember { mutableStateOf(MouseMode.PAD) }
+    var crop by remember(peer) { mutableStateOf(fit) }
+    var viewport by remember(fit) { mutableStateOf(crop.refit(fit)) }
+    SideEffect { if (viewport.renderedWidth > 0) crop = viewport }
+    var mode by remember { mutableStateOf(MouseMode.DIRECT) }
     var cursor by remember { mutableStateOf(0.5f to 0.5f) }
     val sender = model.input?.takeIf { model.allowInput }
     val dark = Color(0xFF122220)
@@ -78,10 +80,10 @@ fun ViewerScreen(model: RemoteModel, peer: RemotePeer) {
         Box(Modifier.weight(1f).fillMaxWidth().background(Color.Black).clipToBounds()
             .onSizeChanged { area = it }
             .pointerInput(fit, sender, mode) {
-                if (sender != null && mode != MouseMode.PAN) {
+                if (sender != null) {
                     routeGestures(sender, mode, { viewport }, { viewport = it }, { viewport.visible(cursor) }, { cursor = it })
-                } else detectTransformGestures { center, pan, zoom, _ ->
-                    viewport = viewport.transform(zoom, center.x, center.y, pan.x, pan.y)
+                } else detectTransformGestures { _, pan, zoom, _ ->
+                    viewport = if (zoom == 1f) viewport.pan(pan.x, pan.y) else viewport.centerZoom(zoom)
                 }
             }, contentAlignment = Alignment.Center) {
             AndroidView(
@@ -111,6 +113,6 @@ fun ViewerScreen(model: RemoteModel, peer: RemotePeer) {
                 Text("等待电脑画面…", Modifier.padding(top = 14.dp), color = Color.White)
             }
         }
-        if (sender != null) ControlBar(sender, mode, model.textState, model::sendText) { mode = it }
+        if (sender != null) ControlBar(sender, mode, model.unicodeInput, model.keyboardOpen, model::keyboard) { mode = it }
     }
 }

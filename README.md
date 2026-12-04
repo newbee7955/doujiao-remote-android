@@ -4,9 +4,15 @@
 
 **0.10.0 · 优先 P2P 直连，自动回退到 TURN**。电脑批准后显示实际授权、直连或中继状态，并在统计可用时显示往返延迟与帧率。点击「断开」结束协助，点击首页「断开信令」关闭信令连接。
 
+## 下载安装
+
+从 [GitHub Releases](https://github.com/newbee7955/doujiao-remote-android/releases/latest) 下载正式签名的 APK。手机和电脑需要配置同一个 WSS 信令地址。
+
+**首次从调试版迁移**　正式版使用独立签名，不能覆盖安装此前的调试版。请先记下信令地址和常用电脑的设备码，再卸载调试版并安装正式版。卸载会清除本机身份和历史连接，首次使用需重新配对。同一正式签名的后续版本可覆盖升级。
+
 ## 查看连接线路
 
-建议同时安装 Windows 1.3.3-beta.2。手机收到电脑应答后，先用本机和 STUN 地址尝试直接连接。约 3 秒仍未连通且有 TURN 配置时，同一协助会话会自动加入中继并重新协商一次，无需再次授权。旧版电脑可能在首轮提供中继地址。
+建议同时安装 [Windows 1.3.3](https://github.com/newbee7955/djtools/releases/tag/v1.3.3)。手机收到电脑应答后，先用本机和 STUN 地址尝试直接连接。约 3 秒仍未连通且有 TURN 配置时，同一协助会话会自动加入中继并重新协商一次，无需再次授权。旧版电脑可能在首轮提供中继地址。
 
 顶部显示“P2P 直连”或“TURN 中继”，来自 WebRTC 实际选中的连接。信令仍会保持在线。若同一局域网也显示中继，请检查访客网络、无线终端隔离、VPN 和设备防火墙的应用规则。
 
@@ -39,7 +45,7 @@
 .\gradlew.bat :app:testDebugUnitTest :app:assembleDebug
 ```
 
-本地调试包位于 `app/build/outputs/apk/debug/app-debug.apk`。使用 `./scripts/package-stage.ps1 -Stage 9` 验证当前阶段并将包和校验值保存在 `delivery/`。交付包仅供测试，升级时使用相同的本地调试签名。
+本地调试包位于 `app/build/outputs/apk/debug/app-debug.apk`。使用 `./scripts/package-stage.ps1 -Stage 9` 验证当前阶段并将包和校验值保存在 `delivery/`。阶段包仅供测试，使用本地调试签名。GitHub Release 使用独立的正式签名。
 
 在已启动的 Android 模拟器上运行 `./scripts/test-emulator.ps1 -Serial emulator-5554`，将示例序列号换成实际模拟器编号。脚本安装调试包和 Android 测试包，使用本地接收器验证手势，不连接真实电脑。仅联调中继时可用 `-PrelayTest=true` 构建强制中继的测试包。正常构建默认允许直连和 TURN。
 
@@ -47,4 +53,4 @@
 
 ## 联调基线
 
-直输功能配套同级豆角仓库 `doujiao` 的 Windows 1.3.3-beta.1 测试包。Android 工程可独立构建，不依赖桌面端源码。联调使用已获授权的测试电脑和同一套 WSS 信令服务，服务地址由使用者填写。仓库不保存生产地址、访问令牌、长期 TURN 密钥或签名文件。
+直输功能配套 [豆角工具箱](https://github.com/newbee7955/djtools) 的 Windows 1.3.3 及更新版本。Android 工程可独立构建，不依赖桌面端源码。联调使用已获授权的测试电脑和同一套 WSS 信令服务，服务地址由使用者填写。仓库不保存生产地址、访问令牌、长期 TURN 密钥或签名文件。

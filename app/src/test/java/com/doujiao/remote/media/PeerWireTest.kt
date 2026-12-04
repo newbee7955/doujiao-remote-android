@@ -52,6 +52,9 @@ class PeerWireTest {
         val end = PeerWire.candidate(null)
         assertEquals(json("""{"iceGeneration":0,"icePhase":"direct","candidate":null}"""), end)
         assertNull(PeerWire.readCandidate(end))
+        assertTrue(PeerWire.endOfCandidates(end, IceAttempt(false)))
+        assertFalse(PeerWire.endOfCandidates(json("{}"), IceAttempt(false)))
+        assertFalse(PeerWire.endOfCandidates(json("""{"iceGeneration":1,"candidate":null}"""), IceAttempt(false)))
     }
 
     @Test fun onlyOurGenerationAndAnswerAreAccepted() {
@@ -114,9 +117,10 @@ class PeerWireTest {
             stat("r", "remote-candidate", "candidateType" to "relay")
         ).associateBy { it.id }.toMutableMap()
         assertEquals("TURN 中继", PeerWire.route(reports))
-        assertEquals("TURN 中继 · 23 ms · 30 fps", PeerWire.summary(reports))
+        assertEquals("TURN 中继 · 23 ms · 30 fps · 手机 host / 电脑 relay", PeerWire.summary(reports))
         reports["r"] = stat("r", "remote-candidate", "candidateType" to "host")
         assertEquals("P2P 直连", PeerWire.route(reports))
+        assertTrue(PeerWire.summary(reports)!!.endsWith("手机 host / 电脑 host"))
         reports["l"] = stat("l", "local-candidate", "candidateType" to "srflx")
         assertEquals("P2P 直连", PeerWire.route(reports))
         reports.remove("t")

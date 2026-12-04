@@ -3,6 +3,7 @@ package com.doujiao.remote.media
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import com.doujiao.remote.signal.TurnConfig
 import com.google.gson.JsonObject
 import org.webrtc.DataChannel
@@ -58,6 +59,10 @@ class RemotePeer(context: Context, turn: TurnConfig?, val listener: Listener, pr
     private var remoteIce = RemoteIce { peer?.addIceCandidate(it) }
     private var answerApplied = false
     private var connectedOnce = false
+    private var directAnswerAt: Long? = null
+    private var lastCandidateAt = 0L
+    private var localGathered = false
+    private var remoteGathered = false
     private val directTimeout = Runnable { tryFallback() }
     private val timeout = Runnable { fail("未能在 30 秒内接收到桌面画面和控制通道，请重新请求") }
 
@@ -105,6 +110,25 @@ class RemotePeer(context: Context, turn: TurnConfig?, val listener: Listener, pr
         }), MediaConstraints())
     }
 
+    private fun scheduleDirectTimeout() {
+        val start = directAnswerAt ?: return
+        if (connectedOnce || attempt.phase != "direct") return
+        // A remote answer may have no inline candidates. Give trickled candidates a
+        // check window after both sides finish gathering, bounded even for legacy peers
+        // that never send an end marker. This leaves time for TURN in the 30s setup limit.
+        val limit = start + 10_000L
+        val deadline = if (localGathered && remoteGathered)
+            minOf(limit, maxOf(start, lastCandidateAt) + 5_000L) else limit
+        main.removeCallbacks(directTimeout)
+        main.postDelayed(directTimeout, (deadline - SystemClock.elapsedRealtime()).coerceAtLeast(0))
+    }
+
+    private fun noteCandidate() {
+        if (attempt.phase != "direct" || connectedOnce) return
+        lastCandidateAt = SystemClock.elapsedRealtime()
+        scheduleDirectTimeout()
+    }
+
     private fun tryFallback(): Boolean {
         val pc = peer ?: return false
         if (closed || connectedOnce || !answerApplied || pc.iceConnectionState() in listOf(
@@ -138,13 +162,19 @@ class RemotePeer(context: Context, turn: TurnConfig?, val listener: Listener, pr
                     answerApplied = true
                     remoteIce.descriptionSet()
                     if (!connectedOnce && attempt.phase == "direct") {
-                        // Desktop capture/consent time must not consume the direct connectivity window.
-                        main.postDelayed(directTimeout, 3_000L)
+                        directAnswerAt = SystemClock.elapsedRealtime()
+                        scheduleDirectTimeout()
                     }
                 }),
                     SessionDescription(SessionDescription.Type.ANSWER, sdp))
             }
-            "ice-candidate" -> PeerWire.readCandidate(payload, attempt)?.let(remoteIce::add)
+            "ice-candidate" -> if (PeerWire.endOfCandidates(payload, attempt)) {
+                remoteGathered = true
+                scheduleDirectTimeout()
+            } else PeerWire.readCandidate(payload, attempt)?.let {
+                remoteIce.add(it)
+                noteCandidate()
+            }
         }
     }
 
@@ -270,13 +300,16 @@ class RemotePeer(context: Context, turn: TurnConfig?, val listener: Listener, pr
 
     private val observer = object : PeerConnection.Observer {
         override fun onIceCandidate(ice: IceCandidate) = post {
+            noteCandidate()
             listener.onLocalSignal("ice-candidate", PeerWire.candidate(ice, attempt))
         }
 
-        override fun onIceGatheringChange(state: PeerConnection.IceGatheringState) {
-            if (state == PeerConnection.IceGatheringState.COMPLETE) post {
+        override fun onIceGatheringChange(state: PeerConnection.IceGatheringState) = post {
+            localGathered = state == PeerConnection.IceGatheringState.COMPLETE
+            if (localGathered) {
                 listener.onLocalSignal("ice-candidate", PeerWire.candidate(null, attempt))
             }
+            scheduleDirectTimeout()
         }
 
         override fun onConnectionChange(state: PeerConnection.PeerConnectionState) = post {
@@ -287,7 +320,9 @@ class RemotePeer(context: Context, turn: TurnConfig?, val listener: Listener, pr
                     main.removeCallbacks(pollStats)
                     pollStats.run()
                 }
-                PeerConnection.PeerConnectionState.DISCONNECTED,
+                PeerConnection.PeerConnectionState.DISCONNECTED -> {
+                    if (connectedOnce) fail("视频连接已断开，请重新请求")
+                }
                 PeerConnection.PeerConnectionState.FAILED -> {
                     if (connectedOnce || (answerApplied && !tryFallback())) fail("视频连接已断开，请重新请求")
                 }

@@ -62,6 +62,9 @@ internal object PeerWire {
         return IceCandidate(ice.text("sdpMid") ?: "", index, line)
     }
 
+    fun endOfCandidates(payload: JsonObject, attempt: IceAttempt) =
+        payload.current(attempt) && payload["candidate"]?.isJsonNull == true
+
     fun display(json: String) = (notice(json) as? PeerNotice.Display)?.displayId
 
     fun notice(json: String): PeerNotice? {
@@ -88,26 +91,29 @@ internal object PeerWire {
     }
 
     fun summary(reports: Map<String, RTCStats>): String? {
-        val path = route(reports) ?: return null
-        val rtt = selectedPair(reports)?.members?.get("currentRoundTripTime") as? Number
+        val pair = selectedPair(reports) ?: return null
+        val candidates = candidateTypes(pair, reports) ?: return null
+        val rtt = pair.members["currentRoundTripTime"] as? Number
         val video = reports.values.firstOrNull { it.type == "inbound-rtp" && it.members["kind"] == "video" }
         val fps = video?.members?.get("framesPerSecond") as? Number
-        return listOfNotNull(path,
+        return listOfNotNull(routeLabel(candidates),
             rtt?.toDouble()?.takeIf { it.isFinite() && it >= 0 }?.let { (it * 1000).roundToInt().toString() + " ms" },
-            fps?.toDouble()?.takeIf { it.isFinite() && it >= 0 }?.let { it.roundToInt().toString() + " fps" }
+            fps?.toDouble()?.takeIf { it.isFinite() && it >= 0 }?.let { it.roundToInt().toString() + " fps" },
+            "手机 ${candidates.first} / 电脑 ${candidates.second}"
         ).joinToString(" · ")
     }
 
-    fun route(reports: Map<String, RTCStats>): String? {
-        val pair = selectedPair(reports) ?: return null
-        fun type(key: String) = (pair.members[key] as? String)?.let { reports[it]?.members?.get("candidateType") }
-        val local = type("localCandidateId") ?: return null
-        val remote = type("remoteCandidateId") ?: return null
-        return when {
-            local == "relay" || remote == "relay" -> "TURN 中继"
-            else -> "P2P 直连"
-        }
+    private val iceTypes = setOf("host", "srflx", "prflx", "relay")
+    private fun candidateTypes(pair: RTCStats, reports: Map<String, RTCStats>): Pair<String, String>? {
+        fun type(key: String) = (pair.members[key] as? String)?.let { reports[it]?.members?.get("candidateType") as? String }
+            ?.takeIf { it in iceTypes }
+        return (type("localCandidateId") ?: return null) to (type("remoteCandidateId") ?: return null)
     }
+
+    private fun routeLabel(types: Pair<String, String>) =
+        if (types.first == "relay" || types.second == "relay") "TURN 中继" else "P2P 直连"
+
+    fun route(reports: Map<String, RTCStats>) = selectedPair(reports)?.let { candidateTypes(it, reports) }?.let(::routeLabel)
 }
 
 /** setRemoteDescription is asynchronous even when a valid answer has already arrived. */

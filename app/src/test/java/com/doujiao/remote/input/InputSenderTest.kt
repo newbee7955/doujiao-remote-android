@@ -27,6 +27,16 @@ class InputSenderTest {
     })
     private val input = sender()
 
+    @Test fun shortcutsSupportWinAndReportFailures() {
+        assertTrue(input.chord("KeyD", setOf("Win")))
+        assertEquals(listOf("MetaLeft", "KeyD", "KeyD", "MetaLeft"), sent.map { it["code"].asString })
+        assertEquals(listOf(true, true, false, false), sent.map { it["pressed"].asBoolean })
+        assertFalse(input.chord("KeyD", setOf("Unknown")))
+        allowed = false
+        assertFalse(input.chord("KeyV", setOf("Control")))
+        assertEquals(4, sent.size)
+    }
+
     @Test fun failedReleaseDisablesInputAndEndsSession() {
         var failed = 0
         var sends = 0

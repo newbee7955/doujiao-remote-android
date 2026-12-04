@@ -32,7 +32,7 @@ internal class TwoFingerLock {
     private var action = TwoFinger.NONE
     fun decide(dx: Float, dy: Float, spread: Float, slop: Float): TwoFinger {
         if (action == TwoFinger.NONE) action = when {
-            abs(spread) >= slop -> TwoFinger.ZOOM
+            abs(spread) >= slop && abs(spread) >= hypot(dx, dy) * .6f -> TwoFinger.ZOOM
             hypot(dx, dy) >= slop -> TwoFinger.SCROLL
             else -> TwoFinger.NONE
         }
@@ -56,7 +56,8 @@ suspend fun PointerInputScope.routeGestures(
     try {
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false)
-            val start = view().toRemote(down.position.x, down.position.y) ?: return@awaitEachGesture
+            // A finger on letterboxing can still be one half of a local pinch.
+            val start = view().toRemote(down.position.x, down.position.y)
             val second = down.uptimeMillis - lastTap in 0..viewConfiguration.doubleTapTimeoutMillis &&
                 (down.position - previous).getDistance() <= slop * 3
             lastTap = -10_000L
@@ -64,9 +65,10 @@ suspend fun PointerInputScope.routeGestures(
             var moved = false
             var pan = Offset.Zero
             var growth = 0f
+            var scale = 1f
             val lock = TwoFingerLock()
             val scroll = ScrollRemainder()
-            var point = if (mode == MouseMode.PAD) cursor() else start
+            var point = if (mode == MouseMode.PAD || start == null) cursor() else start
             down.consume()
             while (true) {
                 val event = awaitPointerEvent()
@@ -85,21 +87,30 @@ suspend fun PointerInputScope.routeGestures(
                     dragging = false
                     multi = true
                     if (event.changes.count { it.previousPressed && it.pressed } >= 2) {
-                        val center = event.calculateCentroid(useCurrent = false)
+                        val center = event.calculateCentroid(useCurrent = false) - pan
                         val step = event.calculatePan()
                         val zoom = event.calculateZoom()
                         pan += step
+                        scale *= zoom
                         growth += event.calculateCentroidSize(false) * (zoom - 1)
-                        when (lock.decide(pan.x, pan.y, growth, slop)) {
-                            TwoFinger.ZOOM -> update(v.transform(zoom, center.x, center.y, step.x, step.y))
-                            TwoFinger.SCROLL -> {
-                                val (x, y) = scroll.add(-step.x / density, -step.y / density)
+                        val action = lock.decide(pan.x, pan.y, growth, slop)
+                        when (action) {
+                            TwoFinger.ZOOM -> update(v.transform(scale, center.x, center.y, pan.x, pan.y))
+                            TwoFinger.SCROLL -> if (start != null) {
+                                // One Windows wheel notch per 60 dp. Ignore small cross-axis jitter.
+                                val dx = if (abs(pan.x) < abs(pan.y) * .25f) 0f else pan.x
+                                val dy = if (abs(pan.y) < abs(pan.x) * .25f) 0f else pan.y
+                                val (x, y) = scroll.add(-2f * dx / density, -2f * dy / density)
                                 sender.wheel(point.first, point.second, x, y)
                             }
                             TwoFinger.NONE -> Unit
                         }
+                        if (action != TwoFinger.NONE) {
+                            pan = Offset.Zero
+                            scale = 1f
+                        }
                     }
-                } else if (!multi && change != null) {
+                } else if (!multi && start != null && change != null) {
                     val delta = change.position - change.previousPosition
                     if (!moved && (change.position - down.position).getDistance() > slop) {
                         moved = true

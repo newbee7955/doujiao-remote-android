@@ -174,6 +174,10 @@ private fun ConnectionScreen(model: RemoteModel) {
                                 }
                             }
                         }
+                        if (control) Text(
+                            "想用手机输入中文，请让电脑在授权时勾选「允许接收 → 剪贴板文字」。",
+                            Modifier.padding(bottom = 12.dp), style = MaterialTheme.typography.bodySmall
+                        )
                         Button(
                             onClick = {
                                 focus.clearFocus()

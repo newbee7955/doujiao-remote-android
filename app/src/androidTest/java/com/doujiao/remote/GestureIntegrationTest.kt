@@ -74,6 +74,29 @@ class GestureIntegrationTest {
         rule.runOnIdle {
             assertTrue(sent.isNotEmpty())
             assertTrue(sent.all { it["type"].asString == "wheel" })
+            assertTrue(sent.all { it["deltaY"].asFloat > 0f && it["deltaX"].asFloat == 0f })
+        }
+    }
+
+    @Test fun horizontalScrollKeepsSlowStartAndIgnoresVerticalJitter() {
+        surface.performTouchInput {
+            down(0, center - Offset(70f, 0f))
+            down(1, center + Offset(70f, 0f))
+            for (step in 1..12) {
+                val delta = Offset(step * 5f, step * .3f)
+                updatePointerTo(0, center - Offset(70f, 0f) + delta)
+                updatePointerTo(1, center + Offset(70f, 0f) + delta)
+                move()
+            }
+            up(1)
+            up(0)
+        }
+        rule.runOnIdle {
+            assertTrue(sent.isNotEmpty())
+            assertTrue(sent.all { it["type"].asString == "wheel" && it["deltaY"].asFloat == 0f })
+            val total = sent.sumOf { it["deltaX"].asDouble }
+            assertEquals(-120.0 / rule.density.density, total, 1.0)
+            assertEquals(1f, viewport.zoom)
         }
     }
 
@@ -103,5 +126,20 @@ class GestureIntegrationTest {
     @Test fun blackBarDoesNotProduceInput() {
         surface.performTouchInput { click(Offset(center.x, 2f)) }
         rule.runOnIdle { assertTrue(sent.isEmpty()) }
+    }
+
+    @Test fun pinchStartingOnBorderStillZoomsWithoutRemoteEvents() {
+        surface.performTouchInput {
+            down(0, Offset(center.x, 20f))
+            down(1, center)
+            updatePointerTo(1, center + Offset(0f, 170f))
+            move()
+            up(1)
+            up(0)
+        }
+        rule.runOnIdle {
+            assertTrue(viewport.zoom > 1f)
+            assertTrue(sent.isEmpty())
+        }
     }
 }

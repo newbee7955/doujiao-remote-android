@@ -24,7 +24,7 @@ import org.webrtc.VideoTrack
 import java.nio.ByteBuffer
 
 /** Owned by one approved session. Public calls and listener events run on the main thread. */
-class RemotePeer(context: Context, turn: TurnConfig?, val listener: Listener) {
+class RemotePeer(context: Context, turn: TurnConfig?, val listener: Listener, private val control: Boolean) {
     interface Listener {
         fun onLocalSignal(type: String, payload: JsonObject)
         fun onVideoSize(width: Int, height: Int)
@@ -33,6 +33,7 @@ class RemotePeer(context: Context, turn: TurnConfig?, val listener: Listener) {
         fun onDisplay(id: String)
         fun onFailure(reason: String)
         fun onRoute(route: String)
+        fun onTextState(state: TextState)
     }
 
     private val app = context.applicationContext
@@ -45,6 +46,20 @@ class RemotePeer(context: Context, turn: TurnConfig?, val listener: Listener) {
     private var view: SurfaceViewRenderer? = null
     private var reliable: DataChannel? = null
     private var pointer: DataChannel? = null
+    private var data: DataChannel? = null
+    private val textTimeout = Runnable { textTransfer.timeout() }
+    private val textTransfer: TextTransfer = TextTransfer(
+        write = { bytes ->
+            val channel = data
+            !closed && channel != null && channel.state() == DataChannel.State.OPEN &&
+                channel.bufferedAmount() < 65536L && channel.send(DataChannel.Buffer(ByteBuffer.wrap(bytes), true))
+        },
+        report = { state ->
+            main.removeCallbacks(textTimeout)
+            if (state == TextState.SENDING) main.postDelayed(textTimeout, 8_000)
+            listener.onTextState(state)
+        }
+    )
     private var closed = false
     private var offered = false
     private var answering = false
@@ -78,6 +93,10 @@ class RemotePeer(context: Context, turn: TurnConfig?, val listener: Listener) {
                 ordered = false
                 maxRetransmits = 0
             })
+            if (control) {
+                data = pc.createDataChannel("doujiao-data", DataChannel.Init())
+                data?.registerObserver(transferObserver)
+            }
             main.postDelayed(timeout, 30_000L)
             pc.createOffer(Sdp(created = { offer ->
                 pc.setLocalDescription(Sdp(applied = {
@@ -174,6 +193,22 @@ class RemotePeer(context: Context, turn: TurnConfig?, val listener: Listener) {
         }
     }
 
+    fun sendText(value: String): Boolean =
+        control && !closed && channelOpen && hasFrame && displayId != null && textTransfer.send(value)
+
+    private val transferObserver = object : DataChannel.Observer {
+        override fun onBufferedAmountChange(previous: Long) = Unit
+        override fun onStateChange() = post {
+            if (data?.state() == DataChannel.State.OPEN) textTransfer.open() else textTransfer.close()
+        }
+        override fun onMessage(buffer: DataChannel.Buffer) {
+            if (!buffer.binary || buffer.data.remaining() !in 6..1024) return
+            val bytes = ByteArray(buffer.data.remaining())
+            buffer.data.get(bytes)
+            post { textTransfer.receive(bytes) }
+        }
+    }
+
     private val channelObserver = object : DataChannel.Observer {
         override fun onBufferedAmountChange(previous: Long) = Unit
 
@@ -228,7 +263,7 @@ class RemotePeer(context: Context, turn: TurnConfig?, val listener: Listener) {
         }
 
         override fun onDataChannel(channel: DataChannel) {
-            // Only the two locally created channels participate in this session.
+            // Only our locally negotiated channels participate in this session.
             main.post { channel.close(); channel.dispose() }
         }
 
@@ -289,7 +324,10 @@ class RemotePeer(context: Context, turn: TurnConfig?, val listener: Listener) {
         main.removeCallbacks(pollStats)
         view?.let(::detach)
         reliable?.unregisterObserver()
-        listOfNotNull(pointer, reliable).forEach { it.close(); it.dispose() }
+        data?.unregisterObserver()
+        textTransfer.close()
+        listOfNotNull(data, pointer, reliable).forEach { it.close(); it.dispose() }
+        data = null
         reliable = null
         pointer = null
         video = null

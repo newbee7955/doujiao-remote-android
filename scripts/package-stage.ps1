@@ -1,5 +1,5 @@
 param(
-    [Parameter(Mandatory=$true)][ValidateRange(1,4)][int]$Stage
+    [Parameter(Mandatory=$true)][ValidateRange(1,5)][int]$Stage
 )
 $ErrorActionPreference = 'Stop'
 Push-Location (Join-Path $PSScriptRoot '..')

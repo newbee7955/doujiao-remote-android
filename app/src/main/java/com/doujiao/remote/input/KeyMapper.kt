@@ -38,7 +38,7 @@ internal object KeyMapper {
     private val codes = keys.values.mapTo(mutableSetOf()) { it.code } + setOf(
         "Escape", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Delete", "Insert",
         "Home", "End", "PageUp", "PageDown", "CapsLock", "NumpadEnter",
-        "ControlLeft", "ShiftLeft", "AltLeft", "ControlRight", "ShiftRight", "AltRight"
+        "ControlLeft", "ShiftLeft", "AltLeft", "ControlRight", "ShiftRight", "AltRight", "MetaLeft", "MetaRight"
     ) + (1..12).map { "F$it" }
 
     fun stroke(char: Char): Stroke? = keys[char]
@@ -47,6 +47,7 @@ internal object KeyMapper {
         "Control", "Ctrl", "ControlLeft" -> "Control"
         "Shift", "ShiftLeft" -> "Shift"
         "Alt", "AltLeft" -> "Alt"
+        "Win", "Meta", "MetaLeft" -> "Meta"
         else -> null
     }
 

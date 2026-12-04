@@ -104,9 +104,9 @@ class InputSender(
         }
     }
 
-    fun chord(code: String, modifiers: Set<String> = emptySet()) {
-        val names = modifiers.map { KeyMapper.modifier(it) ?: return }.toSet()
-        sendChord(code, names)
+    fun chord(code: String, modifiers: Set<String> = emptySet()): Boolean {
+        val names = modifiers.map { KeyMapper.modifier(it) ?: return false }.toSet()
+        return sendChord(code, names)
     }
 
     private fun key(code: String, pressed: Boolean, modifiers: List<String> = emptyList()) = emit {
@@ -168,7 +168,7 @@ class InputSender(
     companion object {
         const val MAX_TEXT_LENGTH = 32
         private val DISPLAY_ID = Regex("-?[0-9]{1,15}")
-        private val MODIFIERS = listOf("Control", "Shift", "Alt")
+        private val MODIFIERS = listOf("Control", "Shift", "Alt", "Meta")
         private fun validPoint(x: Float, y: Float) = x in 0f..1f && y in 0f..1f
     }
 }

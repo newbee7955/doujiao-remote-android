@@ -11,6 +11,7 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import com.doujiao.remote.normalizeDeviceCode
 import com.doujiao.remote.media.RemotePeer
+import com.doujiao.remote.media.TextState
 import com.doujiao.remote.input.InputSender
 import com.doujiao.remote.input.inputEnabled
 import com.doujiao.remote.signal.SignalClient
@@ -33,6 +34,10 @@ class RemoteModel(app: Application) : AndroidViewModel(app) {
     private var client: SignalClient? = null
     private var generation = 0
     private var turn: TurnConfig? = null
+    var textState by mutableStateOf(TextState.OFF)
+        private set
+
+    fun sendText(value: String) = allowInput && peer?.sendText(value) == true
     private var cancelDisplayTimeout: (() -> Unit)? = null
     var peer by mutableStateOf<RemotePeer?>(null)
         private set
@@ -100,11 +105,14 @@ class RemoteModel(app: Application) : AndroidViewModel(app) {
                 display = id
             }
             override fun onRoute(route: String) { this@RemoteModel.route = route }
+            override fun onTextState(state: TextState) {
+                if (session.active === request) textState = state
+            }
             override fun onFailure(reason: String) {
                 if (session.active === request) session.end(reason)
             }
         }
-        val next = RemotePeer(getApplication<Application>(), turn, listener)
+        val next = RemotePeer(getApplication<Application>(), turn, listener, control)
         peer = next
         if (control) input = InputSender(
             enabled = { session.active === request && peer === next && allowInput },
@@ -130,6 +138,7 @@ class RemoteModel(app: Application) : AndroidViewModel(app) {
         input = null
         peer?.close()
         peer = null
+        textState = TextState.OFF
         waiting = false
         controlling = false
         ready = false

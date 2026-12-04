@@ -111,6 +111,6 @@ fun ViewerScreen(model: RemoteModel, peer: RemotePeer) {
                 Text("等待电脑画面…", Modifier.padding(top = 14.dp), color = Color.White)
             }
         }
-        if (sender != null) ControlBar(sender, mode) { mode = it }
+        if (sender != null) ControlBar(sender, mode, model.textState, model::sendText) { mode = it }
     }
 }

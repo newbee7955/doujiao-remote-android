@@ -19,7 +19,7 @@ class GestureTest {
 
     @Test fun scrollDirectionLocksUntilLift() {
         val lock = TwoFingerLock()
-        assertEquals(TwoFinger.SCROLL, lock.decide(1f, 19f, 2f, 8f))
+        assertEquals(TwoFinger.SCROLL, lock.decide(1f, 24f, 9f, 8f))
         assertEquals(TwoFinger.SCROLL, lock.decide(0f, 0f, 30f, 8f))
     }
 

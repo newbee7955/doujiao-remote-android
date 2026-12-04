@@ -61,6 +61,8 @@
 
 ## 本地运行
 
+给用户交付 APK 时，使用 `:app:assembleRelease` 生成未签名包，再用原正式密钥签名，核对证书指纹、版本和 SHA-256。同级检出 Windows 仓库时，从其 `docs/operations/remote-assist.md` 的「安卓正式 APK」一节可以直接执行打包、签名和安装命令；同一手册还包含信令部署、管理后台和故障排查。
+
 用 Android Studio 打开当前目录，使用本机 Android SDK 36、JDK 17 或 21 和随项目提供的 Gradle Wrapper。在 `local.properties` 中设置本机的 `sdk.dir`，也可配置 `ANDROID_HOME`。原型最低支持 Android 8.0（API 26），正式兼容范围需完成解码和密钥存储测试后确认。
 
 ```powershell

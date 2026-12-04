@@ -113,7 +113,7 @@ suspend fun PointerInputScope.routeGestures(
                             update(v.transform(1f, 0f, 0f, delta.x, delta.y))
                         } else {
                             point = if (mode == MouseMode.PAD)
-                                moveCursor(point, delta.x, delta.y, v.renderedWidth, v.renderedHeight)
+                                v.visible(moveCursor(point, delta.x, delta.y, v.renderedWidth, v.renderedHeight))
                             else v.toRemote(change.position.x, change.position.y) ?: point
                             setCursor(point)
                             sender.move(point.first, point.second)

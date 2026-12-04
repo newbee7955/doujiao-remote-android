@@ -13,11 +13,13 @@ class SessionCoordinator(
     private val schedule: (Long, () -> Unit) -> () -> Unit,
     private val approved: (Request, Boolean) -> Unit,
     private val ended: (String) -> Unit,
-    private val media: (String, JsonObject) -> Unit = { _, _ -> }
+    private val media: (String, JsonObject) -> Unit = { _, _ -> },
+    private val beforeEnd: () -> Unit = {}
 ) {
     var active: Request? = null
         private set
     private var waiting = false
+    private var ending = false
     private var cancelTimer: (() -> Unit)? = null
 
     fun request(own: String, device: String, pairing: String, control: Boolean) {
@@ -46,6 +48,7 @@ class SessionCoordinator(
     }
 
     fun receive(type: String, from: String, payload: JsonObject) {
+        if (ending) return
         val request = active ?: return
         if (!request.matches(from, payload.string("sessionId"))) return
         when (type) {
@@ -68,12 +71,17 @@ class SessionCoordinator(
 
     fun end(message: String, notifyPeer: Boolean = true) {
         val request = active ?: return
+        if (ending) return
+        ending = true
+        // Release while the old session is still the only authorized input destination.
+        if (!waiting) beforeEnd()
         active = null
         waiting = false
         cancelTimer?.invoke()
         cancelTimer = null
         if (notifyPeer) send("disconnect", request.peer, JsonObject().apply { addProperty("sessionId", request.id) })
         ended(message)
+        ending = false
     }
 
     private fun JsonObject.string(key: String) =

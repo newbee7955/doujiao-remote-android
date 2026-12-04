@@ -245,7 +245,7 @@ class RemotePeer(context: Context, turn: TurnConfig?, val listener: Listener) {
         override fun run() {
             val pc = peer ?: return
             pc.getStats { report ->
-                val selected = PeerWire.route(report.statsMap) ?: return@getStats
+                val selected = PeerWire.summary(report.statsMap) ?: return@getStats
                 post {
                     if (selected != route) {
                         route = selected
@@ -274,8 +274,12 @@ class RemotePeer(context: Context, turn: TurnConfig?, val listener: Listener) {
 
     private fun fail(reason: String) {
         if (closed) return
-        close()
-        listener.onFailure(reason)
+        // Give the coordinator a chance to release any pressed input before channel disposal.
+        try {
+            listener.onFailure(reason)
+        } finally {
+            close()
+        }
     }
 
     fun close() {
@@ -312,7 +316,7 @@ class RemotePeer(context: Context, turn: TurnConfig?, val listener: Listener) {
     }
 }
 
-internal fun iceConfiguration(turn: TurnConfig?): PeerConnection.RTCConfiguration {
+internal fun iceConfiguration(turn: TurnConfig?, relayOnly: Boolean = com.doujiao.remote.BuildConfig.RELAY_TEST_ONLY): PeerConnection.RTCConfiguration {
     val servers = mutableListOf<PeerConnection.IceServer>()
     if (turn != null) {
         val urls = turn.urls.map { it.trim().lowercase() }.distinct()
@@ -329,6 +333,7 @@ internal fun iceConfiguration(turn: TurnConfig?): PeerConnection.RTCConfiguratio
             .setUsername(turn.username).setPassword(turn.credential).createIceServer())
     }
     return PeerConnection.RTCConfiguration(servers).apply {
+        if (relayOnly) iceTransportsType = PeerConnection.IceTransportsType.RELAY
         sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
         bundlePolicy = PeerConnection.BundlePolicy.MAXBUNDLE
     }

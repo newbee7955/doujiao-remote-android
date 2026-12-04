@@ -39,10 +39,14 @@ fun ViewerScreen(model: RemoteModel, peer: RemotePeer) {
     val root = LocalView.current
     DisposableEffect(root) {
         val window = (root.context as Activity).window
+        root.keepScreenOn = true
         val bars = WindowCompat.getInsetsController(window, root)
         bars.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         bars.hide(WindowInsetsCompat.Type.systemBars())
-        onDispose { bars.show(WindowInsetsCompat.Type.systemBars()) }
+        onDispose {
+            root.keepScreenOn = false
+            bars.show(WindowInsetsCompat.Type.systemBars())
+        }
     }
 
     var area by remember { mutableStateOf(IntSize.Zero) }
@@ -75,7 +79,7 @@ fun ViewerScreen(model: RemoteModel, peer: RemotePeer) {
             .onSizeChanged { area = it }
             .pointerInput(fit, sender, mode) {
                 if (sender != null && mode != MouseMode.PAN) {
-                    routeGestures(sender, mode, { viewport }, { viewport = it }, { cursor }, { cursor = it })
+                    routeGestures(sender, mode, { viewport }, { viewport = it }, { viewport.visible(cursor) }, { cursor = it })
                 } else detectTransformGestures { center, pan, zoom, _ ->
                     viewport = viewport.transform(zoom, center.x, center.y, pan.x, pan.y)
                 }
@@ -96,8 +100,9 @@ fun ViewerScreen(model: RemoteModel, peer: RemotePeer) {
                 }
             )
             if (sender != null && mode == MouseMode.PAD) Canvas(Modifier.fillMaxSize()) {
-                val pos = Offset(viewport.left + viewport.renderedWidth * cursor.first,
-                    viewport.top + viewport.renderedHeight * cursor.second)
+                val visible = viewport.visible(cursor)
+                val pos = Offset(viewport.left + viewport.renderedWidth * visible.first,
+                    viewport.top + viewport.renderedHeight * visible.second)
                 drawCircle(Color.Black, 7.dp.toPx(), pos, style = Stroke(4.dp.toPx()))
                 drawCircle(Color.White, 7.dp.toPx(), pos, style = Stroke(2.dp.toPx()))
             }

@@ -3,6 +3,8 @@ package com.doujiao.remote.session
 import android.app.Application
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
+import androidx.core.content.edit
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -66,13 +68,16 @@ class RemoteModel(app: Application) : AndroidViewModel(app) {
         schedule = ::schedule,
         approved = ::approved,
         ended = ::onEnded,
-        media = { type, payload -> peer?.accept(type, payload) }
+        media = { type, payload -> peer?.accept(type, payload) },
+        beforeEnd = { input?.close() }
     )
 
     private fun approved(request: Request, control: Boolean) {
         waiting = false
         controlling = control
         status = "电脑已批准，正在等待首帧…"
+        val started = SystemClock.elapsedRealtime()
+        var first = true
         val listener = object : RemotePeer.Listener {
             override fun onLocalSignal(type: String, payload: JsonObject) {
                 if (session.active !== request) return
@@ -80,7 +85,14 @@ class RemoteModel(app: Application) : AndroidViewModel(app) {
                 client?.send(type, request.peer, payload)
             }
             override fun onVideoSize(width: Int, height: Int) { frame = width to height }
-            override fun onReady() { ready = true }
+            override fun onReady() {
+                if (session.active !== request) return
+                if (first && com.doujiao.remote.BuildConfig.DEBUG) {
+                    android.util.Log.i("DoujiaoRTC", "readyMs=" + (SystemClock.elapsedRealtime() - started))
+                }
+                first = false
+                ready = true
+            }
             override fun onDetached() { input?.release(); ready = false }
             override fun onDisplay(id: String) {
                 cancelDisplayTimeout?.invoke()
@@ -136,7 +148,7 @@ class RemoteModel(app: Application) : AndroidViewModel(app) {
         val listener = object : SignalClient.Listener {
             override fun onRegistered(code: String, turn: TurnConfig?) {
                 if (generation != epoch) return
-                settings.edit().putString("address", address).apply()
+                settings.edit { putString("address", address) }
                 localCode = code
                 registering = false
                 this@RemoteModel.turn = turn
@@ -173,14 +185,10 @@ class RemoteModel(app: Application) : AndroidViewModel(app) {
         session.request(localCode, device, pairing.trim(), control)
     }
 
-    fun disconnect() {
-        input?.release()
-        session.end("本次协助已结束")
-    }
+    fun disconnect() = session.end("本次协助已结束")
 
     fun shutdown(reason: String = "信令已断开", notifyPeer: Boolean = true) {
         if (client == null) return
-        input?.release()
         ++generation
         session.end(reason, notifyPeer)
         client?.close()

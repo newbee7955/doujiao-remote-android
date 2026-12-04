@@ -4,6 +4,18 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ViewportTest {
+    @Test fun trackpadCursorCannotLeaveVisibleCrop() {
+        val original = Viewport.fit(1000, 600, 1000, 600)
+        val left = original.transform(5f, 0f, 0f, 0f, 0f)
+        val clamped = left.visible(0.5f to 0.5f)
+        assertTrue(clamped.first in 0f..0.2f)
+        assertTrue(clamped.second in 0f..0.2f)
+        assertEquals(0.1f to 0.1f, left.visible(0.1f to 0.1f))
+        val right = left.transform(1f, 0f, 0f, -5000f, -5000f)
+        assertTrue(right.visible(clamped).first in 0.8f..1f)
+        assertTrue(right.visible(clamped).second in 0.8f..1f)
+        assertEquals(0.5f to 0.5f, Viewport.fit(0, 0, 0, 0).visible(0.5f to 0.5f))
+    }
     @Test fun ignoresBarsAndUnmeasuredSurface() {
         val v = Viewport.fit(1080, 2400, 1920, 1080)
         assertNull(v.toRemote(540f, 100f))

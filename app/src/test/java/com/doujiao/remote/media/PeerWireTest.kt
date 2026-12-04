@@ -74,16 +74,27 @@ class PeerWireTest {
         val reports = listOf(
             stat("t", "transport", "selectedCandidatePairId" to "chosen"),
             stat("unused", "candidate-pair", "state" to "succeeded", "nominated" to true),
-            stat("chosen", "candidate-pair", "localCandidateId" to "l", "remoteCandidateId" to "r"),
+            stat("chosen", "candidate-pair", "localCandidateId" to "l", "remoteCandidateId" to "r",
+                "currentRoundTripTime" to 0.023),
+            stat("video", "inbound-rtp", "kind" to "video", "framesPerSecond" to 29.9),
             stat("l", "local-candidate", "candidateType" to "host"),
             stat("r", "remote-candidate", "candidateType" to "relay")
         ).associateBy { it.id }.toMutableMap()
         assertEquals("TURN 中继", PeerWire.route(reports))
+        assertEquals("TURN 中继 · 23 ms · 30 fps", PeerWire.summary(reports))
         reports["r"] = stat("r", "remote-candidate", "candidateType" to "host")
         assertEquals("点对点直连", PeerWire.route(reports))
         reports["l"] = stat("l", "local-candidate", "candidateType" to "srflx")
         assertEquals("点对点直连", PeerWire.route(reports))
         reports.remove("t")
         assertNull(PeerWire.route(reports))
+        assertNull(PeerWire.summary(reports))
+    }
+
+    @Test fun testRelayPolicyNeverChangesDefault() {
+        assertEquals(org.webrtc.PeerConnection.IceTransportsType.RELAY,
+            iceConfiguration(null, true).iceTransportsType)
+        assertEquals(org.webrtc.PeerConnection.IceTransportsType.ALL,
+            iceConfiguration(null, false).iceTransportsType)
     }
 }

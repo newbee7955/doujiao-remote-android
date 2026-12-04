@@ -8,7 +8,7 @@ try {
     if (!(Select-String -Path 'app/build.gradle.kts' -SimpleMatch ('versionName = "' + $version + '"'))) {
         throw "Check out the stage $Stage commit before packaging version $version."
     }
-    & .\gradlew.bat --console=plain :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
+    & .\gradlew.bat --console=plain '-PrelayTest=false' :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
     if ($LASTEXITCODE) { throw 'Verification failed' }
     $source = 'app/build/outputs/apk/debug/app-debug.apk'
     $metadata = Get-Content 'app/build/outputs/apk/debug/output-metadata.json' -Raw | ConvertFrom-Json

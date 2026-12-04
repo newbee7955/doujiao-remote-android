@@ -10,16 +10,21 @@ class SessionCoordinatorTest {
     private val outgoing = mutableListOf<Pair<String,JsonObject>>()
     private val grants = mutableListOf<Boolean>()
     private val ends = mutableListOf<String>()
+    private val mediaEvents = mutableListOf<String>()
+    private val order = mutableListOf<String>()
     private var timeout: () -> Unit = {}
     private val session = SessionCoordinator(
-        send = { type, to, body -> assertEquals(peer, to); outgoing += type to body },
+        send = { type, to, body -> assertEquals(peer, to); outgoing += type to body; order += type },
         schedule = { delay, task ->
             assertEquals(45_000L, delay)
             timeout = task
             val cancel: () -> Unit = { timeout = {} }
             cancel
         },
-        approved = { _, control -> grants += control }, ended = ends::add
+        approved = { _, control -> grants += control },
+        ended = { ends += it; order += "closed" },
+        media = { type, _ -> mediaEvents += type },
+        beforeEnd = { order += "release" }
     )
 
     private fun request(control: Boolean = true): JsonObject {
@@ -75,5 +80,38 @@ class SessionCoordinatorTest {
         session.receive("session-response", peer, malformed)
         assertTrue(grants.isEmpty())
         assertNull(session.active)
+    }
+
+    @Test fun releasePrecedesDisconnectAndRunsExactlyOnce() {
+        val reply = request()
+        session.receive("session-response", peer, reply)
+        session.end("background")
+        session.end("late close")
+        assertEquals(listOf("session-request", "release", "disconnect", "closed"), order)
+    }
+
+    @Test fun mediaOnlyDuringApprovedSessionAndNeverAcrossReconnects() {
+        val first = request()
+        session.receive("answer", peer, first)
+        session.receive("session-response", peer, first)
+        session.receive("ice-candidate", peer, first)
+        session.receive("disconnect", peer, first)
+        session.receive("answer", peer, first)
+        val second = request()
+        session.receive("session-response", peer, second)
+        session.receive("answer", peer, first)
+        session.receive("disconnect", peer, first)
+        session.receive("answer", peer, second)
+        assertEquals(listOf("ice-candidate", "answer"), mediaEvents)
+        assertEquals(second["sessionId"].asString, session.active?.id)
+    }
+
+    @Test fun peerOfflineEndsOnlyMatchingRequest() {
+        val payload = request().apply { addProperty("code", "PEER_OFFLINE") }
+        session.receive("error", local, payload)
+        assertNotNull(session.active)
+        session.receive("error", peer, payload)
+        assertNull(session.active)
+        assertEquals(listOf("session-request", "closed"), order)
     }
 }

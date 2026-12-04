@@ -13,6 +13,17 @@ data class Viewport(
     val left get() = (width - renderedWidth) / 2 + dx
     val top get() = (height - renderedHeight) / 2 + dy
 
+    fun visible(point: Pair<Float, Float>): Pair<Float, Float> {
+        if (renderedWidth <= 0f || renderedHeight <= 0f) return point
+        fun axis(value: Float, offset: Float, extent: Float, limit: Int): Float {
+            val low = (-offset / extent).coerceIn(0f, 1f)
+            val high = ((limit - offset) / extent).coerceIn(low, 1f)
+            return value.coerceIn(low, high)
+        }
+        return axis(point.first, left, renderedWidth, width) to
+            axis(point.second, top, renderedHeight, height)
+    }
+
     fun toRemote(x: Float, y: Float): Pair<Float, Float>? {
         if (renderedWidth <= 0 || renderedHeight <= 0 || x !in 0f..width.toFloat() || y !in 0f..height.toFloat()) return null
         val nx = (x - left) / renderedWidth

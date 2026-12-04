@@ -4,6 +4,7 @@ import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import org.webrtc.IceCandidate
 import org.webrtc.RTCStats
+import kotlin.math.roundToInt
 
 /** One offer per approved session. The first ICE generation includes both direct and TURN routes. */
 internal object PeerWire {
@@ -62,11 +63,26 @@ internal object PeerWire {
         return msg.text("displayId")?.takeIf(displayId::matches)
     }
 
-    fun route(reports: Map<String, RTCStats>): String? {
+    private fun selectedPair(reports: Map<String, RTCStats>): RTCStats? {
         val selected = reports.values.firstNotNullOfOrNull {
             if (it.type == "transport") it.members["selectedCandidatePairId"] as? String else null
         } ?: return null
-        val pair = reports[selected]?.takeIf { it.type == "candidate-pair" } ?: return null
+        return reports[selected]?.takeIf { it.type == "candidate-pair" }
+    }
+
+    fun summary(reports: Map<String, RTCStats>): String? {
+        val path = route(reports) ?: return null
+        val rtt = selectedPair(reports)?.members?.get("currentRoundTripTime") as? Number
+        val video = reports.values.firstOrNull { it.type == "inbound-rtp" && it.members["kind"] == "video" }
+        val fps = video?.members?.get("framesPerSecond") as? Number
+        return listOfNotNull(path,
+            rtt?.toDouble()?.takeIf { it.isFinite() && it >= 0 }?.let { (it * 1000).roundToInt().toString() + " ms" },
+            fps?.toDouble()?.takeIf { it.isFinite() && it >= 0 }?.let { it.roundToInt().toString() + " fps" }
+        ).joinToString(" · ")
+    }
+
+    fun route(reports: Map<String, RTCStats>): String? {
+        val pair = selectedPair(reports) ?: return null
         fun type(key: String) = (pair.members[key] as? String)?.let { reports[it]?.members?.get("candidateType") }
         val local = type("localCandidateId") ?: return null
         val remote = type("remoteCandidateId") ?: return null

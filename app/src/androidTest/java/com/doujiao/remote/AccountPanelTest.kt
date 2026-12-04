@@ -2,10 +2,12 @@ package com.doujiao.remote
 
 import androidx.compose.material3.MaterialTheme
 import androidx.activity.compose.setContent
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.platform.createLifecycleAwareWindowRecomposer
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.assertIsDisplayed
 import androidx.test.platform.app.InstrumentationRegistry
 import com.doujiao.remote.account.AccountPanel
 import com.doujiao.remote.account.*
@@ -21,16 +23,28 @@ import org.junit.Test
 
 class AccountPanelTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
+    // These fixtures use real background HTTP and Keystore work. Use the Android
+    // UI dispatcher and Choreographer for the fixture when those calls return.
+    @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+    private fun showAccount(content: @Composable () -> Unit) {
+        val activity = compose.activity
+        activity.setContent(activity.window.decorView.createLifecycleAwareWindowRecomposer(), content)
+    }
+    private fun clickEnabled(text: String) {
+        val ready = hasText(text) and isEnabled()
+        compose.waitUntil(8000) { compose.onAllNodes(ready).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(ready).performSemanticsAction(SemanticsActions.OnClick)
+    }
+
     @Test fun signUpAndRecoveryCanBeOpenedWithoutAttachingThePhone() {
-        compose.runOnUiThread { compose.activity.setContent { MaterialTheme {
+        compose.runOnUiThread { showAccount { MaterialTheme {
             AccountPanel("wss://account-ui.invalid/ws", "", true, { _, _ -> })
         } } }
         compose.onNodeWithText("账号与我的设备").performClick()
-        compose.onNodeWithText("注册").performClick()
-        compose.onNodeWithText("发送验证码").assertIsDisplayed()
-        compose.onNodeWithText("邀请码（如需）").assertIsDisplayed()
-        compose.onNodeWithText("找回密码").performClick()
-        compose.onNodeWithText("重置密码").assertIsDisplayed()
+        clickEnabled("注册")
+        compose.waitUntil(8000) { compose.onNodeWithText("发送验证码").isDisplayed() && compose.onNodeWithText("邀请码（如需）").isDisplayed() }
+        clickEnabled("找回密码")
+        compose.waitUntil(8000) { compose.onNodeWithText("重置密码").isDisplayed() }
         compose.onNodeWithText("邀请码（如需）").assertDoesNotExist()
     }
     @Test fun onlyGrantedActionsAppearForBothFullKeysAndAttendedRemainsAvailable() {
@@ -53,7 +67,7 @@ class AccountPanelTest {
         var selected = ""
         try {
             vault.save(origin,"fixture")
-            compose.runOnUiThread { compose.activity.setContent {
+            compose.runOnUiThread { showAccount {
                 MaterialTheme { Column(Modifier.verticalScroll(rememberScrollState())) {
                     AccountPanel(signal, phone.code, true, { _, _ -> }) { _, _, item, _, ctrl ->
                         selected = item.publicKey + ctrl
@@ -64,7 +78,7 @@ class AccountPanelTest {
             compose.waitUntil(8000) { compose.onAllNodesWithText("免确认查看").fetchSemanticsNodes().isNotEmpty() }
             compose.onAllNodesWithText("请求协助").assertCountEquals(2)
             compose.onNodeWithText("免确认控制").assertDoesNotExist()
-            compose.onNodeWithText("免确认查看").performScrollTo().performClick()
+            clickEnabled("免确认查看")
             compose.runOnIdle { assertEquals(pc.publicKey + false, selected) }
         } finally { vault.forget(origin); server.close() }
     }
@@ -73,7 +87,7 @@ class AccountPanelTest {
         val phone = AccountDevice("123456789","phone","旅行手机","android",true,null)
         val pc = AccountDevice("987654321","pc","书房电脑","windows",false,1234)
         val acts = mutableListOf<String>()
-        compose.runOnUiThread { compose.activity.setContent {
+        compose.runOnUiThread { showAccount {
             MaterialTheme { Column(Modifier.verticalScroll(rememberScrollState())) {
                 AccountManagement(listOf(phone,pc),listOf(AccountGrant("grant","phone","pc","view")),true,
                     { acts += "unbind-" + it.publicKey }, { acts += "revoke-" + it.id })
@@ -109,20 +123,20 @@ class AccountPanelTest {
         val vault = AccountVault(InstrumentationRegistry.getInstrumentation().targetContext)
         val origin = requireNotNull(accountOrigin(signal, true))
         try {
-            compose.runOnUiThread { compose.activity.setContent {
+            compose.runOnUiThread { showAccount {
                 MaterialTheme { Column(Modifier.verticalScroll(rememberScrollState())) { AccountPanel(signal,"",true,{ _, _ -> }) } }
             } }
             compose.onNodeWithText("账号与我的设备").performClick()
             compose.onNodeWithText("邮箱").performTextInput("owner@example.invalid")
             compose.onNodeWithText("密码").performTextInput("example-password")
-            compose.onNodeWithText("登录账号").performScrollTo().performClick()
+            clickEnabled("登录账号")
             compose.waitUntil(8000) { compose.onAllNodesWithText("打开人机验证页面").fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithText("登录账号").assertIsNotEnabled()
             compose.onNodeWithText("一次性人机凭证（24 位）").performScrollTo().performTextInput(voucher)
-            compose.onNodeWithText("登录账号").performScrollTo().performClick()
+            clickEnabled("登录账号")
             compose.waitUntil(8000) { compose.onAllNodesWithText("退出登录").fetchSemanticsNodes().isNotEmpty() }
             compose.runOnIdle { assertEquals(2,calls.get()) }
-            compose.onNodeWithText("退出登录").performScrollTo().performClick()
+            clickEnabled("退出登录")
             compose.waitUntil(8000) { compose.onAllNodesWithText("已退出登录。").fetchSemanticsNodes().isNotEmpty() }
             assertNull(vault.read(origin))
         } finally { vault.forget(origin); server.close() }
@@ -136,7 +150,7 @@ class AccountPanelTest {
         val origin = requireNotNull(accountOrigin(signal,true))
         try {
             vault.save(origin,"expired")
-            compose.runOnUiThread { compose.activity.setContent { MaterialTheme {
+            compose.runOnUiThread { showAccount { MaterialTheme {
                 AccountPanel(signal,"",true,{ _, _ -> })
             } } }
             compose.onNodeWithText("账号与我的设备").performClick()

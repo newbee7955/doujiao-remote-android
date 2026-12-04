@@ -39,6 +39,36 @@ class SessionCoordinatorTest {
         }
     }
 
+    @Test fun leaseIdentifierIsAttachedOnlyToTheChosenSession() {
+        session.request(local,peer,"",false,"s_reserved","lease1")
+        val req = outgoing.single().second
+        assertEquals("s_reserved",req["sessionId"].asString)
+        assertEquals("lease1",req["accountLeaseId"].asString)
+        session.end("end")
+        request()
+        assertFalse(outgoing.last().second.has("accountLeaseId"))
+    }
+
+    @Test fun trustedAcceptanceMustEchoTheSameLeaseAndRequestedPermission() {
+        fun attempt(echo: String?, permission: String) {
+            session.request(local,peer,"",false,"s_reserved","lease1")
+            session.receive("session-response",peer,JsonObject().apply {
+                addProperty("sessionId","s_reserved"); addProperty("permission",permission); addProperty("accepted",true)
+                if (echo != null) addProperty("accountLeaseId",echo)
+            })
+        }
+        attempt(null,"view")
+        assertNull(session.active)
+        attempt("old-lease","view")
+        assertNull(session.active)
+        attempt("lease1","control")
+        assertNull(session.active)
+        assertTrue(grants.isEmpty())
+        attempt("lease1","view")
+        assertNotNull(session.active)
+        assertEquals(listOf(false),grants)
+    }
+
     @Test fun displayOnlyKnownDesktopDisconnectReasons() {
         for (reason in listOf("local-override", "input-helper-unavailable", "arbitrary remote text")) {
             val grant = request()

@@ -22,15 +22,17 @@ class SessionCoordinator(
     private var ending = false
     private var cancelTimer: (() -> Unit)? = null
 
-    fun request(own: String, device: String, pairing: String, control: Boolean) {
+    fun request(own: String, device: String, pairing: String, control: Boolean,
+                sessionId: String = "s_" + UUID.randomUUID(), leaseId: String? = null) {
         check(active == null)
         val digits = requireNotNull(normalizeDeviceCode(device))
         require(digits != normalizeDeviceCode(own))
         val peer = digits.chunked(3).joinToString(" ")
-        val request = Request("s_" + UUID.randomUUID(), peer, if (control) "control" else "view")
+        val request = Request(sessionId, peer, if (control) "control" else "view", leaseId)
         val nonce = ByteArray(16).also { SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
         val payload = JsonObject().apply {
             addProperty("sessionId", request.id)
+            if (leaseId != null) addProperty("accountLeaseId", leaseId)
             addProperty("fromDisplayName", "豆角 Android")
             addProperty("permission", request.permission)
             if (pairing.isNotEmpty()) {
@@ -70,6 +72,11 @@ class SessionCoordinator(
                 cancelTimer = null
                 if (payload.get("accepted") != JsonPrimitive(true)) {
                     end("电脑未批准请求，请核对配对码或联系对方", false)
+                    return
+                }
+                if (request.accountLeaseId != null && (payload.string("accountLeaseId") != request.accountLeaseId ||
+                    payload.string("permission") != request.permission)) {
+                    end("电脑未确认同一授权会话，连接已关闭")
                     return
                 }
                 approved(request, canControl(request.permission, payload.string("permission")))

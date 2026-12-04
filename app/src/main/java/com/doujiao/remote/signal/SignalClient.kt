@@ -29,6 +29,7 @@ class SignalClient(context: Context, private val listener: Listener) {
         fun onRegistered(code: String, turn: TurnConfig?)
         fun onSignal(type: String, from: String, payload: JsonObject)
         fun onFailure(reason: String)
+        fun onLeaseRevoked(leaseId: String, sessionId: String) {}
         fun onTurn(turn: TurnConfig)
     }
 
@@ -121,6 +122,9 @@ class SignalClient(context: Context, private val listener: Listener) {
 
         override fun onSignal(type: String, from: String, payload: JsonObject) =
             notifyMain { listener.onSignal(type, from, payload) }
+
+        override fun onLeaseRevoked(leaseId: String, sessionId: String) =
+            notifyMain { listener.onLeaseRevoked(leaseId, sessionId) }
 
         override fun onTurn(turn: TurnConfig) = notifyMain { listener.onTurn(turn) }
 

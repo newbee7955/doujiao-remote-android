@@ -103,6 +103,19 @@ class SignalProtocolTest : SignalClient.Listener {
         assertEquals(1, received.size)
     }
 
+    private val revoked = mutableListOf<Pair<String,String>>()
+    override fun onLeaseRevoked(leaseId: String, sessionId: String) { revoked += leaseId to sessionId }
+    @Test fun serverRevocationIsDeliveredOnlyAfterRegistrationAndForThisPhone() {
+        val body = """{"leaseId":"lease_token","sessionId":"s_one"}"""
+        server("account-lease-revoked", body)
+        register()
+        server("account-lease-revoked", body, peer.code)
+        server("account-lease-revoked", """{"leaseId":"one"}""")
+        assertTrue(revoked.isEmpty())
+        server("account-lease-revoked", body)
+        assertEquals(listOf("lease_token" to "s_one"),revoked)
+    }
+
     @Test fun outboundOnlyAfterRegistrationAndNeverToSelf() {
         protocol.send("session-request", peer.code, JsonObject(), now)
         assertTrue(sent.isEmpty())

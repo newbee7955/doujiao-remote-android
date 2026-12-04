@@ -86,6 +86,11 @@ internal class SignalProtocol(
                         }
                     }
                     "pong" -> if (registered) lastResponse = now
+                    "account-lease-revoked" -> if (registered && payload != null) {
+                        val lease = payload.string("leaseId") ?: return
+                        val session = payload.string("sessionId") ?: return
+                        if (lease.length in 1..160 && session.length in 1..160) listener.onLeaseRevoked(lease, session)
+                    }
                     "error" -> serverError(payload)
                 }
             }

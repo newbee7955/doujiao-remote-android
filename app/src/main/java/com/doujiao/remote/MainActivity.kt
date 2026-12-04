@@ -59,11 +59,6 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    override fun onStart() {
-        super.onStart()
-        model.peer?.setVisible(true)
-    }
-
     override fun onStop() {
         if (!isChangingConfigurations) model.onBackground()
         super.onStop()
@@ -75,12 +70,14 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onPause() {
+        model.pauseTrustedVisibility()
         model.focus(false)
         super.onPause()
     }
 
     override fun onResume() {
         super.onResume()
+        model.onForeground()
         model.focus(hasWindowFocus())
     }
 }
@@ -149,13 +146,16 @@ private fun ConnectionScreen(model: RemoteModel) {
                     Text("已选择电脑  " + device.chunked(3).joinToString(" "), Modifier.padding(top = 10.dp))
                 }
                 com.doujiao.remote.account.AccountPanel(if (online) model.savedUrl else url,
-                    model.localCode, !busy && !model.registering) { code, publicKey ->
+                    model.localCode, !busy && !model.registering, connect = { code, publicKey ->
                     focus.clearFocus()
                     device = code
                     pairing = ""
                     checked = false
                     model.request(code, "", control, publicKey)
-                }
+                }, quickConnect = { api, auth, pc, grant, requestedControl ->
+                    focus.clearFocus()
+                    model.requestTrusted(api, auth, pc, grant, requestedControl)
+                })
                 val computers = if (online) model.recent.filter { it.address == model.savedUrl } else model.recent
                 RecentComputers(computers, !busy && !model.registering, model::forget,
                     if (online) null else model::clearHistory) {

@@ -8,6 +8,12 @@ import androidx.core.content.edit
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.viewModelScope
+import com.doujiao.remote.account.*
+import com.doujiao.remote.identity.DeviceIdentity
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.lifecycle.AndroidViewModel
 import com.doujiao.remote.normalizeDeviceCode
 import com.doujiao.remote.media.RemotePeer
@@ -51,6 +57,10 @@ class RemoteModel(app: Application) : AndroidViewModel(app) {
     private val handler = Handler(Looper.getMainLooper())
     private var client: SignalClient? = null
     private var generation = 0
+    private var leaseAttempt = 0
+    private class LiveLease(val api: AccountApi, val token: String, val id: String, val sessionId: String, val guard: LeaseGuard)
+    private var lease: LiveLease? = null
+    private var foreground = true
     private var turn: TurnConfig? = null
     var unicodeInput by mutableStateOf(false)
         private set
@@ -73,7 +83,7 @@ class RemoteModel(app: Application) : AndroidViewModel(app) {
     private var focused by mutableStateOf(false)
     var input by mutableStateOf<InputSender?>(null)
         private set
-    val allowInput get() = inputEnabled(controlling, peer != null && session.active != null,
+    val allowInput get() = (lease?.guard?.allowsMedia != false) && inputEnabled(controlling, peer != null && session.active != null,
         focused, display != null && frame.first > 0 && frame.second > 0, ready)
 
     fun focus(active: Boolean) {
@@ -100,6 +110,7 @@ class RemoteModel(app: Application) : AndroidViewModel(app) {
     )
 
     private fun approved(request: Request, control: Boolean) {
+        if (lease?.guard?.allowsMedia == false) { session.end("当前设备授权已失效"); return }
         waiting = false
         controlling = control
         status = "电脑已批准，正在等待首帧…"
@@ -161,6 +172,7 @@ class RemoteModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun onEnded(reason: String) {
+        dropLease()
         client?.expectPeer(null, null)
         cancelDisplayTimeout?.invoke()
         cancelDisplayTimeout = null
@@ -205,6 +217,12 @@ class RemoteModel(app: Application) : AndroidViewModel(app) {
                 if (generation == epoch) shutdown(reason, false)
             }
 
+            override fun onLeaseRevoked(leaseId: String, sessionId: String) {
+                val live = lease
+                if (generation == epoch && live?.id == leaseId && live.sessionId == sessionId)
+                    disconnectWithReason("电脑已撤销免确认授权")
+            }
+
             override fun onTurn(turn: TurnConfig) {
                 if (generation != epoch) return
                 this@RemoteModel.turn = turn
@@ -217,7 +235,7 @@ class RemoteModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun request(device: String, pairing: String, control: Boolean, expectedPublicKey: String? = null) {
-        if (localCode.isEmpty() || session.active != null || validateForm(device, pairing) != null) return
+        if (localCode.isEmpty() || waiting || session.active != null || validateForm(device, pairing) != null) return
         if (normalizeDeviceCode(device) == normalizeDeviceCode(localCode)) {
             status = "请填写电脑设备码，不能连接本机"
             return
@@ -228,10 +246,97 @@ class RemoteModel(app: Application) : AndroidViewModel(app) {
         session.request(localCode, device, pairing.trim(), control)
     }
 
-    fun disconnect() = session.end("本次协助已结束")
+    private fun releaseRemoteLease(api: AccountApi, auth: String, leaseId: String) {
+        // Best effort even if the Activity/model is destroyed. Server expiry remains independent.
+        kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch { runCatching { api.endLease(auth, leaseId) } }
+    }
+
+    private fun dropLease() {
+        val old = lease ?: return
+        lease = null
+        old.guard.close()
+        releaseRemoteLease(old.api, old.token, old.id)
+    }
+
+    internal fun requestTrusted(api: AccountApi, auth: String, pc: AccountDevice, grant: AccountGrant, control: Boolean) {
+        if (!foreground || waiting || session.active != null || localCode.isBlank() || accountOrigin(savedUrl) != api.origin ||
+            !pc.availableComputer || pc.deviceCode == normalizeDeviceCode(localCode)) return
+        val permission = if (control) "control" else "view"
+        val myCode = localCode
+        val attempt = ++leaseAttempt
+        val sessionId = "s_" + java.util.UUID.randomUUID()
+        val vault = AccountVault(getApplication())
+        waiting = true
+        status = "正在验证本机身份和电脑授权…"
+        viewModelScope.launch {
+            var opened: OpenLease? = null
+            try {
+                withContext(Dispatchers.IO) {
+                    val phone = DeviceIdentity.load(getApplication())
+                    check(phone.code == myCode && vault.read(api.origin) == auth)
+                    check(grant.allows(phone.publicKey, pc.publicKey, permission))
+                }
+                if (attempt != leaseAttempt) return@launch
+                val ticket = withContext(Dispatchers.IO) { api.openLease(auth,grant.id,sessionId,permission) }
+                opened = ticket
+                if (attempt != leaseAttempt) return@launch
+                check(ticket.id.isNotBlank() && ticket.expiresAt > System.currentTimeMillis())
+                val initial = withContext(Dispatchers.IO) { api.checkLease(auth,ticket.id,sessionId) }
+                if (attempt != leaseAttempt || !foreground) return@launch
+                val guard = LeaseGuard(grant, sessionId, permission, System::currentTimeMillis, SystemClock::elapsedRealtime,
+                    ::schedule, { reply ->
+                        viewModelScope.launch {
+                            val result = withContext(Dispatchers.IO) {
+                                runCatching {
+                                    check(vault.read(api.origin) == auth)
+                                    api.checkLease(auth,ticket.id,sessionId)
+                                }.getOrNull()
+                            }
+                            reply(result)
+                        }
+                    }, { disconnectWithReason("免确认授权已撤销、到期或无法验证，连接已关闭") },
+                    { if (foreground) peer?.setVisible(true) })
+                lease = LiveLease(api,auth,ticket.id,sessionId,guard)
+                opened = null // Ownership transfers to dropLease(), including an invalid first check.
+                guard.start(initial)
+                if (!guard.allowsMedia || attempt != leaseAttempt) return@launch
+                status = "已验证授权，正在连接电脑…"
+                client?.expectPeer(pc.deviceCode, pc.publicKey)
+                session.request(localCode,pc.deviceCode,"",control,sessionId,ticket.id)
+            } catch (_: Exception) {
+                if (attempt == leaseAttempt) disconnectWithReason("免确认连接未获授权，请重新验证手机并检查电脑授权和网络")
+            } finally { opened?.let { releaseRemoteLease(api,auth,it.id) } }
+        }
+    }
+
+    private fun disconnectWithReason(reason: String) {
+        ++leaseAttempt
+        if (session.active != null) session.end(reason) else {
+            dropLease(); waiting = false; status = reason
+        }
+    }
+    fun disconnect() = disconnectWithReason("本次协助已结束")
+
+    fun pauseTrustedVisibility() {
+        val guard = lease?.guard ?: return
+        focus(false)
+        guard.background()
+        foreground = false
+        peer?.setVisible(false)
+    }
+
+    fun onForeground() {
+        foreground = true
+        val guard = lease?.guard
+        if (guard == null) peer?.setVisible(true)
+        else guard.foreground()
+    }
 
     fun onBackground() {
+        foreground = false
         focus(false)
+        lease?.guard?.background()
+        if (waiting && session.active == null) disconnectWithReason("已切到后台，连接请求已取消")
         session.onBackground()
         peer?.setVisible(false)
     }
@@ -239,7 +344,10 @@ class RemoteModel(app: Application) : AndroidViewModel(app) {
     fun shutdown(reason: String = "信令已断开", notifyPeer: Boolean = true) {
         if (client == null) return
         ++generation
+        ++leaseAttempt
         session.end(reason, notifyPeer)
+        dropLease()
+        waiting = false
         client?.close()
         client = null
         SignalService.stop(getApplication())

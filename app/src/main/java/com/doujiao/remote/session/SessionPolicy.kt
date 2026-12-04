@@ -5,7 +5,7 @@ import java.net.URI
 
 fun canControl(requested: String, granted: String?) = requested == "control" && granted == "control"
 
-data class Request(val id: String, val peer: String, val permission: String) {
+data class Request(val id: String, val peer: String, val permission: String, val accountLeaseId: String? = null) {
     fun matches(from: String, session: String?) =
         session == id && normalizeDeviceCode(from) == peer.replace(" ", "")
 }

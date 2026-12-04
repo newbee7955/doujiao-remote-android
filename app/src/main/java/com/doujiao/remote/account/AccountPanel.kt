@@ -24,7 +24,8 @@ import kotlinx.coroutines.withContext
 private enum class AccountMode(val label: String) { Login("登录"), Register("注册"), Reset("找回密码") }
 
 @Composable
-internal fun AccountPanel(signal: String, localCode: String, enabled: Boolean, connect: (String, String) -> Unit) {
+internal fun AccountPanel(signal: String, localCode: String, enabled: Boolean, connect: (String, String) -> Unit,
+    quickConnect: ((AccountApi, String, AccountDevice, AccountGrant, Boolean) -> Unit)? = null) {
     val origin = remember(signal) { accountOrigin(signal, BuildConfig.DEBUG) }
     var open by remember(origin) { mutableStateOf(false) }
     OutlinedButton(onClick = { open = !open }, modifier = Modifier.fillMaxWidth()) {
@@ -37,12 +38,13 @@ internal fun AccountPanel(signal: String, localCode: String, enabled: Boolean, c
     }
     key(origin) {
         val api = remember { AccountApi(signal, BuildConfig.DEBUG) }
-        AccountContent(api, localCode, enabled, connect)
+        AccountContent(api, localCode, enabled, connect, quickConnect)
     }
 }
 
 @Composable
-private fun AccountContent(api: AccountApi, localCode: String, enabled: Boolean, connect: (String, String) -> Unit) {
+private fun AccountContent(api: AccountApi, localCode: String, enabled: Boolean, connect: (String, String) -> Unit,
+    quickConnect: ((AccountApi, String, AccountDevice, AccountGrant, Boolean) -> Unit)? = null) {
     val context = LocalContext.current.applicationContext
     val vault = remember { AccountVault(context) }
     val scope = rememberCoroutineScope()
@@ -54,10 +56,15 @@ private fun AccountContent(api: AccountApi, localCode: String, enabled: Boolean,
     var token by remember { mutableStateOf<String?>(null) }
     var account by remember { mutableStateOf("") }
     var devices by remember { mutableStateOf(emptyList<AccountDevice>()) }
+    var grants by remember { mutableStateOf(emptyList<AccountGrant>()) }
+    var ownKey by remember { mutableStateOf("") }
+    LaunchedEffect(localCode) {
+        ownKey = if (localCode.isBlank()) "" else withContext(Dispatchers.IO) { runCatching { DeviceIdentity.load(context).publicKey }.getOrDefault("") }
+    }
     var busy by remember { mutableStateOf(true) }
     var note by remember { mutableStateOf("") }
 
-    fun clearSession() { token = null; account = ""; devices = emptyList() }
+    fun clearSession() { token = null; account = ""; devices = emptyList(); grants = emptyList() }
     suspend fun handleFailure(e: Exception) {
         if (e is CancellationException) throw e
         val authenticated = token != null
@@ -86,7 +93,13 @@ private fun AccountContent(api: AccountApi, localCode: String, enabled: Boolean,
     }
     suspend fun refresh(auth: String) {
         account = withContext(Dispatchers.IO) { api.me(auth) }
+        grants = emptyList()
         devices = withContext(Dispatchers.IO) { api.devices(auth) }
+        grants = withContext(Dispatchers.IO) {
+            try { api.grants(auth) } catch (e: AccountFailure) {
+                if (e.status in setOf(403,404)) emptyList() else throw e
+            }
+        }
     }
     LaunchedEffect(api) {
         try {
@@ -134,7 +147,7 @@ private fun AccountContent(api: AccountApi, localCode: String, enabled: Boolean,
                             result
                         }
                         token = result.token; account = result.email; password = ""; code = ""; invite = ""
-                        devices = withContext(Dispatchers.IO) { api.devices(result.token) }
+                        refresh(result.token)
                     } else {
                         withContext(Dispatchers.IO) { api.complete(mail, verification, secret, action == AccountMode.Reset) }
                         password = ""; code = ""; invite = ""; mode = AccountMode.Login
@@ -158,14 +171,14 @@ private fun AccountContent(api: AccountApi, localCode: String, enabled: Boolean,
                     }
                 }) { Text("退出登录") }
             }
-            val bound = localCode.isNotEmpty() && devices.any { it.kind == "android" && it.deviceCode == normalizeDeviceCode(localCode) }
-            OutlinedButton(enabled = !busy && enabled && localCode.isNotBlank() && !bound, onClick = {
+            val bound = localCode.isNotEmpty() && devices.any { it.kind == "android" && it.publicKey == ownKey && it.deviceCode == normalizeDeviceCode(localCode) }
+            OutlinedButton(enabled = !busy && enabled && localCode.isNotBlank(), onClick = {
                 act {
                     withContext(Dispatchers.IO) { api.bind(auth, DeviceIdentity.load(context), Build.MODEL.orEmpty().ifBlank { "Android 手机" }.take(64)) }
                     refresh(auth)
                     note = "这部手机已绑定。"
                 }
-            }) { Text(if (bound) "这部手机已绑定" else "绑定这部手机") }
+            }) { Text(if (bound) "重新验证这部手机" else "绑定这部手机") }
             Text("我的在线电脑", style = MaterialTheme.typography.titleSmall)
             val computers = devices.filter { it.availableComputer }
             if (computers.isEmpty()) Text("当前没有在线电脑，请在电脑端登录同一账号并绑定。")
@@ -178,6 +191,17 @@ private fun AccountContent(api: AccountApi, localCode: String, enabled: Boolean,
                     TextButton(enabled = !busy && enabled && localCode.isNotBlank() && account.isNotBlank(), onClick = {
                         connect(pc.deviceCode, pc.publicKey)
                     }) { Text("请求协助") }
+                }
+                val grant = grants.firstOrNull { it.allows(ownKey, pc.publicKey, "view") }
+                if (quickConnect != null && grant != null && bound) {
+                    Row {
+                        OutlinedButton(enabled = !busy && enabled, onClick = {
+                            quickConnect(api, auth, pc, grant, false)
+                        }) { Text("免确认查看") }
+                        if (grant.permission == "control") OutlinedButton(enabled = !busy && enabled, onClick = {
+                            quickConnect(api, auth, pc, grant, true)
+                        }) { Text("免确认控制") }
+                    }
                 }
             }
         }

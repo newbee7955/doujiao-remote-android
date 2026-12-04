@@ -18,6 +18,8 @@ android {
         buildConfigField("boolean", "RELAY_TEST_ONLY", (providers.gradleProperty("relayTest").orNull == "true").toString())
         ndk { abiFilters += setOf("arm64-v8a", "armeabi-v7a", "x86_64") }
     }
+    sourceSets.getByName("test").java.srcDir("src/sharedTest/java")
+    sourceSets.getByName("androidTest").java.srcDir("src/sharedTest/java")
     buildFeatures { compose = true; buildConfig = true }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

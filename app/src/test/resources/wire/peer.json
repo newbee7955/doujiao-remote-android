@@ -1,0 +1,87 @@
+[
+  {
+    "input": {
+      "v": 1,
+      "from": "810 448 689",
+      "to": "123 456 789",
+      "timestamp": 1700000000000,
+      "type": "session-request",
+      "payload": {
+        "sessionId": "s_fixture",
+        "fromDisplayName": "豆角 <手机>&",
+        "permission": "view",
+        "nonce": "",
+        "timestamp": 1700000000000
+      }
+    },
+    "expected": "[\"doujiao-peer-v2\",1,\"session-request\",\"810 448 689\",\"123 456 789\",1700000000000,{\"sessionId\":\"s_fixture\",\"fromDisplayName\":\"豆角 <手机>&\",\"permission\":\"view\",\"nonce\":\"\",\"timestamp\":1700000000000}]",
+    "signature": "Ynl7ocljTr9Wbg1DaLLW50o+sYjvCsv3gs8xcYsy/H0pVFdcumcvWUXJDHvj9XmJgS89DjF84YxjSmA/wH9RBA==",
+    "publicKey": "MCowBQYDK2VwAyEAliYCeImvzm7abFdWW8wJELC4u5+9X2Ar+0p99sJRXsI="
+  },
+  {
+    "input": {
+      "v": 1,
+      "from": "810 448 689",
+      "to": "123 456 789",
+      "timestamp": 1700000000000,
+      "type": "offer",
+      "payload": {
+        "sessionId": "s_fixture",
+        "sdp": "v=0\r\ns=中文 \"测试\"\r\na=\\u2028  \n",
+        "label": null
+      }
+    },
+    "expected": "[\"doujiao-peer-v2\",1,\"offer\",\"810 448 689\",\"123 456 789\",1700000000000,{\"sessionId\":\"s_fixture\",\"sdp\":\"v=0\\r\\ns=中文 \\\"测试\\\"\\r\\na=\\\\u2028  \\n\",\"label\":null}]",
+    "signature": "51le1HgdOs5hEhYvSdRe7GM7o8E9Qys2JIMlzLWeQazjP0cDe8Oh7P79X7o77/Uf597gtmlWJpndcXpXtgzWCw==",
+    "publicKey": "MCowBQYDK2VwAyEAliYCeImvzm7abFdWW8wJELC4u5+9X2Ar+0p99sJRXsI="
+  },
+  {
+    "input": {
+      "v": 1,
+      "from": "810 448 689",
+      "to": "123 456 789",
+      "timestamp": 1700000000000,
+      "type": "session-response",
+      "payload": {
+        "sessionId": "s_fixture",
+        "accepted": false
+      }
+    },
+    "expected": "[\"doujiao-peer-v2\",1,\"session-response\",\"810 448 689\",\"123 456 789\",1700000000000,{\"sessionId\":\"s_fixture\",\"accepted\":false}]",
+    "signature": "ir7veMRQmTTS6vFCq8PXuaFUKLTOXdisO58NVSANQd84LuvJrs5KXAQmWR1nfEpTb966ifZ3CI6g3srQWBfwCQ==",
+    "publicKey": "MCowBQYDK2VwAyEAliYCeImvzm7abFdWW8wJELC4u5+9X2Ar+0p99sJRXsI="
+  },
+  {
+    "input": {
+      "v": 1,
+      "from": "810 448 689",
+      "to": "123 456 789",
+      "timestamp": 1700000000000,
+      "type": "ice-candidate",
+      "payload": {
+        "sessionId": "s_fixture",
+        "candidate": {
+          "candidate": "a=foo",
+          "sdpMid": "0",
+          "sdpMLineIndex": 0,
+          "usernameFragment": null
+        }
+      }
+    },
+    "expected": "[\"doujiao-peer-v2\",1,\"ice-candidate\",\"810 448 689\",\"123 456 789\",1700000000000,{\"sessionId\":\"s_fixture\",\"candidate\":{\"candidate\":\"a=foo\",\"sdpMid\":\"0\",\"sdpMLineIndex\":0,\"usernameFragment\":null}}]",
+    "signature": "fsgs8OxyuG0ov+bTxoNRFaqCkm+bvzHENBqeTZGQ5F36CqDoG+Shaui0CMFxSfyK1Oa0JmHUOvTLYPAttzPjAA==",
+    "publicKey": "MCowBQYDK2VwAyEAliYCeImvzm7abFdWW8wJELC4u5+9X2Ar+0p99sJRXsI="
+  },
+  {
+    "input": {
+      "v": 1,
+      "from": "810 448 689",
+      "to": "123 456 789",
+      "timestamp": 1700000000000,
+      "type": "disconnect"
+    },
+    "expected": "[\"doujiao-peer-v2\",1,\"disconnect\",\"810 448 689\",\"123 456 789\",1700000000000,null]",
+    "signature": "QFsZJBAp0S6NWfTsY6YiQ1wbodgb8Eg2HT5hcYLhzV4j2gn3dhxhv6riJpHC6IlguiLW+tp3q3PWk0fvvjaTBQ==",
+    "publicKey": "MCowBQYDK2VwAyEAliYCeImvzm7abFdWW8wJELC4u5+9X2Ar+0p99sJRXsI="
+  }
+]

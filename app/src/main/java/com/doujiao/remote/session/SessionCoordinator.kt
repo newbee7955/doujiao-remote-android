@@ -1,0 +1,79 @@
+package com.doujiao.remote.session
+
+import com.doujiao.remote.normalizeDeviceCode
+import com.doujiao.remote.signal.pairingProof
+import com.google.gson.JsonObject
+import com.google.gson.JsonPrimitive
+import java.security.SecureRandom
+import java.util.UUID
+
+/** All calls are serialized on the main thread. A request can be approved only once. */
+class SessionCoordinator(
+    private val send: (String, String, JsonObject) -> Unit,
+    private val schedule: (Long, () -> Unit) -> () -> Unit,
+    private val approved: (Request, Boolean) -> Unit,
+    private val ended: (String) -> Unit
+) {
+    var active: Request? = null
+        private set
+    private var waiting = false
+    private var cancelTimer: (() -> Unit)? = null
+
+    fun request(own: String, device: String, pairing: String, control: Boolean) {
+        check(active == null)
+        val digits = requireNotNull(normalizeDeviceCode(device))
+        require(digits != normalizeDeviceCode(own))
+        val peer = digits.chunked(3).joinToString(" ")
+        val request = Request("s_" + UUID.randomUUID(), peer, if (control) "control" else "view")
+        val nonce = ByteArray(16).also { SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
+        val payload = JsonObject().apply {
+            addProperty("sessionId", request.id)
+            addProperty("fromDisplayName", "豆角 Android")
+            addProperty("permission", request.permission)
+            if (pairing.isNotEmpty()) {
+                addProperty("pairingProof", pairingProof(pairing, own, peer, request.id, nonce))
+            }
+            addProperty("nonce", nonce)
+            addProperty("timestamp", System.currentTimeMillis())
+        }
+        active = request
+        waiting = true
+        cancelTimer = schedule(45_000L) {
+            if (active === request && waiting) end("电脑未在 45 秒内确认，请重新请求")
+        }
+        send("session-request", peer, payload)
+    }
+
+    fun receive(type: String, from: String, payload: JsonObject) {
+        val request = active ?: return
+        if (!request.matches(from, payload.string("sessionId"))) return
+        when (type) {
+            "error" -> if (payload.string("code") == "PEER_OFFLINE") end("电脑不在线，请检查设备码和信令地址", false)
+            "disconnect" -> end("电脑已断开连接", false)
+            "session-response" -> {
+                if (!waiting) return
+                waiting = false
+                cancelTimer?.invoke()
+                cancelTimer = null
+                if (payload.get("accepted") != JsonPrimitive(true)) {
+                    end("电脑未批准请求，请核对配对码或联系对方", false)
+                    return
+                }
+                approved(request, canControl(request.permission, payload.string("permission")))
+            }
+        }
+    }
+
+    fun end(message: String, notifyPeer: Boolean = true) {
+        val request = active ?: return
+        active = null
+        waiting = false
+        cancelTimer?.invoke()
+        cancelTimer = null
+        if (notifyPeer) send("disconnect", request.peer, JsonObject().apply { addProperty("sessionId", request.id) })
+        ended(message)
+    }
+
+    private fun JsonObject.string(key: String) =
+        get(key)?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }?.asString
+}

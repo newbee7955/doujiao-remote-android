@@ -1,0 +1,10 @@
+{
+  "input": {
+    "from": "810 448 689",
+    "timestamp": 1700000000000,
+    "challenge": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "expected": "[\"doujiao-register-v2\",\"810 448 689\",1700000000000,\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"]",
+  "signature": "k0UcrP8lFY9xZPdIxTpZr6n1MB7d2lwaUeoEeUPP9IypvpQFj/R/zBWa824z0ZNBrDd2zJ1VVKkaYHep3OMsBg==",
+  "publicKey": "MCowBQYDK2VwAyEAliYCeImvzm7abFdWW8wJELC4u5+9X2Ar+0p99sJRXsI="
+}

@@ -1,0 +1,28 @@
+# 豆角远程协助 · Android 控制端
+
+在手机上查看并操作一台运行豆角远程协助插件的 Windows 电脑。手机只做控制端，每次连接都由电脑使用者确认并选择共享屏幕。
+
+**第一阶段 · 授权测试版 0.2.0**。电脑批准后，手机显示实际授权并立即结束测试，不传输画面或键鼠操作。
+
+[功能清单与操作设计](docs/features.md) · [开发计划与验收标准](docs/superpowers/plans/2026-12-04-android-controller.md)
+
+## 连接步骤
+
+1. 在 Windows 打开豆角「远程协助」，复制已配置的信令服务地址，例如 `wss://example.org/v1/signal`。
+2. 在手机输入同一地址，点击「连接信令服务」。首次注册生成手机设备身份，使用 Android Keystore 保护。成功后仅保存不含查询参数的地址。
+3. 输入电脑的 9 位设备码，可选填电脑显示的 6 位一次性配对码。选择模式并请求协助，等待电脑使用者确认。
+4. 电脑可以降级授权或拒绝。45 秒未批准会结束请求。手机切到后台时会关闭连接，再次使用需重新请求。
+
+## 本地运行
+
+用 Android Studio 打开当前目录，使用本机 Android SDK 36、JDK 17 或 21 和随项目提供的 Gradle Wrapper。在 `local.properties` 中设置本机的 `sdk.dir`，也可配置 `ANDROID_HOME`。原型最低支持 Android 8.0（API 26），正式兼容范围需完成解码和密钥存储测试后确认。
+
+```powershell
+.\gradlew.bat :app:testDebugUnitTest :app:assembleDebug
+```
+
+本地调试包位于 `app/build/outputs/apk/debug/app-debug.apk`。使用 `./scripts/package-stage.ps1 -Stage 1` 验证当前阶段并将包和校验值保存在 `delivery/`。交付包仅供测试，升级时使用相同的本地调试签名。
+
+## 联调基线
+
+以同级豆角仓库 `doujiao` 的提交 `d857815` 为基准。Android 工程可独立构建，不依赖桌面端源码。联调使用已获授权的测试电脑和同一套 WSS 信令服务，服务地址由使用者填写。仓库不保存生产地址、访问令牌、长期 TURN 密钥或签名文件。

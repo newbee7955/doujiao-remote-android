@@ -1,0 +1,42 @@
+package com.doujiao.remote.media
+
+import kotlin.math.max
+import kotlin.math.min
+
+/** Physical pixels relative to the video canvas (without controls, insets or IME). */
+data class Viewport(
+    val width: Int, val height: Int, val baseWidth: Float, val baseHeight: Float,
+    val zoom: Float = 1f, val dx: Float = 0f, val dy: Float = 0f
+) {
+    val renderedWidth get() = baseWidth * zoom
+    val renderedHeight get() = baseHeight * zoom
+    val left get() = (width - renderedWidth) / 2 + dx
+    val top get() = (height - renderedHeight) / 2 + dy
+
+    fun toRemote(x: Float, y: Float): Pair<Float, Float>? {
+        if (renderedWidth <= 0 || renderedHeight <= 0 || x !in 0f..width.toFloat() || y !in 0f..height.toFloat()) return null
+        val nx = (x - left) / renderedWidth
+        val ny = (y - top) / renderedHeight
+        return if (nx in 0f..1f && ny in 0f..1f) nx to ny else null
+    }
+
+    fun transform(scale: Float, cx: Float, cy: Float, panX: Float, panY: Float): Viewport {
+        val next = (zoom * scale).coerceIn(1f, 5f)
+        val factor = next / zoom
+        fun bounded(offset: Float, focus: Float, pan: Float, view: Int, base: Float): Float {
+            val limit = max(0f, (base * next - view) / 2)
+            if (limit == 0f) return 0f
+            return (offset * factor + (focus - view / 2f) * (1f - factor) + pan).coerceIn(-limit, limit)
+        }
+        return copy(zoom = next, dx = bounded(dx, cx, panX, width, baseWidth),
+            dy = bounded(dy, cy, panY, height, baseHeight))
+    }
+
+    companion object {
+        fun fit(width: Int, height: Int, videoWidth: Int, videoHeight: Int): Viewport {
+            if (minOf(width, height, videoWidth, videoHeight) <= 0) return Viewport(width, height, 0f, 0f)
+            val scale = min(width.toFloat() / videoWidth, height.toFloat() / videoHeight)
+            return Viewport(width, height, videoWidth * scale, videoHeight * scale)
+        }
+    }
+}

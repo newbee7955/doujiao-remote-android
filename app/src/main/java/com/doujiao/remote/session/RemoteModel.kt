@@ -8,6 +8,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import com.doujiao.remote.normalizeDeviceCode
+import com.doujiao.remote.media.RemotePeer
 import com.doujiao.remote.signal.SignalClient
 import com.doujiao.remote.signal.TurnConfig
 import com.doujiao.remote.validateForm
@@ -28,6 +29,18 @@ class RemoteModel(app: Application) : AndroidViewModel(app) {
     private var client: SignalClient? = null
     private var generation = 0
     private var turn: TurnConfig? = null
+    var peer by mutableStateOf<RemotePeer?>(null)
+        private set
+    var frame by mutableStateOf(0 to 0)
+        private set
+    var ready by mutableStateOf(false)
+        private set
+    var route by mutableStateOf("")
+        private set
+    var display by mutableStateOf<String?>(null)
+        private set
+    var controlling by mutableStateOf(false)
+        private set
 
     private fun schedule(delay: Long, block: () -> Unit): () -> Unit {
         val task = Runnable(block)
@@ -39,12 +52,44 @@ class RemoteModel(app: Application) : AndroidViewModel(app) {
         send = { type, to, payload -> client?.send(type, to, payload) },
         schedule = ::schedule,
         approved = ::approved,
-        ended = { reason -> waiting = false; status = reason }
+        ended = ::onEnded,
+        media = { type, payload -> peer?.accept(type, payload) }
     )
 
     private fun approved(request: Request, control: Boolean) {
-        val mode = if (control) "键鼠控制" else "仅查看"
-        session.end("电脑已批准「$mode」。本阶段仅验证授权，已结束测试。")
+        waiting = false
+        controlling = control
+        status = "电脑已批准，正在等待首帧…"
+        val listener = object : RemotePeer.Listener {
+            override fun onLocalSignal(type: String, payload: JsonObject) {
+                if (session.active !== request) return
+                payload.addProperty("sessionId", request.id)
+                client?.send(type, request.peer, payload)
+            }
+            override fun onVideoSize(width: Int, height: Int) { frame = width to height }
+            override fun onReady() { ready = true }
+            override fun onDetached() { ready = false }
+            override fun onDisplay(id: String) { display = id }
+            override fun onRoute(route: String) { this@RemoteModel.route = route }
+            override fun onFailure(reason: String) {
+                if (session.active === request) session.end(reason)
+            }
+        }
+        val next = RemotePeer(getApplication<Application>(), turn, listener)
+        peer = next
+        next.start()
+    }
+
+    private fun onEnded(reason: String) {
+        peer?.close()
+        peer = null
+        waiting = false
+        controlling = false
+        ready = false
+        frame = 0 to 0
+        route = ""
+        display = null
+        status = reason
     }
 
     fun register(url: String) {
@@ -72,7 +117,9 @@ class RemoteModel(app: Application) : AndroidViewModel(app) {
             }
 
             override fun onTurn(turn: TurnConfig) {
-                if (generation == epoch) this@RemoteModel.turn = turn
+                if (generation != epoch) return
+                this@RemoteModel.turn = turn
+                peer?.updateTurn(turn)
             }
         }
         val socket = SignalClient(getApplication<Application>(), listener)
@@ -88,7 +135,7 @@ class RemoteModel(app: Application) : AndroidViewModel(app) {
         }
         waiting = true
         status = "等待电脑确认，请在电脑上选择共享屏幕"
-        session.request(localCode, device, pairing.trim(), control)
+        session.request(localCode, device, pairing.trim(), control = false)
     }
 
     fun disconnect() = session.end("本次协助已结束")

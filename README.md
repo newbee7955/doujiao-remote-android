@@ -2,7 +2,7 @@
 
 在手机上查看并操作一台运行豆角远程协助插件的 Windows 电脑。手机只做控制端，每次连接都由电脑使用者确认并选择共享屏幕。
 
-**第一阶段 · 授权测试版 0.2.0**。电脑批准后，手机显示实际授权并立即结束测试，不传输画面或键鼠操作。
+**第二阶段 · 仅查看版 0.3.0**。授权后接收电脑画面。单指平移，双指缩放，点击「复位」恢复全屏适配。点击「断开」或系统返回结束协助。本版本只申请查看权限。
 
 [功能清单与操作设计](docs/features.md) · [开发计划与验收标准](docs/superpowers/plans/2026-12-04-android-controller.md)
 
@@ -21,7 +21,9 @@
 .\gradlew.bat :app:testDebugUnitTest :app:assembleDebug
 ```
 
-本地调试包位于 `app/build/outputs/apk/debug/app-debug.apk`。使用 `./scripts/package-stage.ps1 -Stage 1` 验证当前阶段并将包和校验值保存在 `delivery/`。交付包仅供测试，升级时使用相同的本地调试签名。
+本地调试包位于 `app/build/outputs/apk/debug/app-debug.apk`。使用 `./scripts/package-stage.ps1 -Stage 2` 验证当前阶段并将包和校验值保存在 `delivery/`。交付包仅供测试，升级时使用相同的本地调试签名。
+
+原生视频组件采用 [webrtc-sdk/android](https://github.com/webrtc-sdk/android) 的 144.7559.15 版，Maven 构件 SHA-256 为 `fc7c8d027eb33860ccbb7847988f7f942d44a92d1f575348bba6c0250cde4071`。包中保留 ARM64、ARMv7 和 x86_64。仅接收视频，不请求摄像头或麦克风权限。
 
 ## 联调基线
 

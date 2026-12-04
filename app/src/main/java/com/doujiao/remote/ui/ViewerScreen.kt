@@ -1,0 +1,90 @@
+package com.doujiao.remote.ui
+
+import android.app.Activity
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import com.doujiao.remote.media.RemotePeer
+import com.doujiao.remote.media.Viewport
+import com.doujiao.remote.session.RemoteModel
+import org.webrtc.SurfaceViewRenderer
+import kotlin.math.roundToInt
+
+@Composable
+fun ViewerScreen(model: RemoteModel, peer: RemotePeer) {
+    BackHandler { model.disconnect() }
+    val root = LocalView.current
+    DisposableEffect(root) {
+        val window = (root.context as Activity).window
+        val bars = WindowCompat.getInsetsController(window, root)
+        bars.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        bars.hide(WindowInsetsCompat.Type.systemBars())
+        onDispose { bars.show(WindowInsetsCompat.Type.systemBars()) }
+    }
+
+    var area by remember { mutableStateOf(IntSize.Zero) }
+    val fit = remember(area, model.frame) {
+        Viewport.fit(area.width, area.height, model.frame.first, model.frame.second)
+    }
+    var viewport by remember(fit) { mutableStateOf(fit) }
+    val dark = Color(0xFF122220)
+    Column(Modifier.fillMaxSize().background(dark).safeDrawingPadding().imePadding()) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(if (model.controlling) "键鼠控制" else "仅查看", color = Color.White)
+                if (model.route.isNotBlank()) Text(model.route, color = Color(0xFFB9EBDD),
+                    style = MaterialTheme.typography.labelSmall)
+            }
+            TextButton(onClick = { viewport = fit }) { Text("复位", color = Color.White) }
+            FilledTonalButton(onClick = model::disconnect,
+                colors = ButtonDefaults.filledTonalButtonColors(containerColor = Color(0xFFA52C36), contentColor = Color.White)) {
+                Text("断开")
+            }
+        }
+        Box(Modifier.weight(1f).fillMaxWidth().background(Color.Black).clipToBounds()
+            .onSizeChanged { area = it }
+            .pointerInput(fit) {
+                detectTransformGestures { center, pan, zoom, _ ->
+                    viewport = viewport.transform(zoom, center.x, center.y, pan.x, pan.y)
+                }
+            }, contentAlignment = Alignment.Center) {
+            AndroidView(
+                factory = { context -> SurfaceViewRenderer(context).also(peer::attach) },
+                onRelease = peer::detach,
+                modifier = Modifier.fillMaxSize().layout { measurable, constraints ->
+                    val width = viewport.renderedWidth.roundToInt()
+                    val height = viewport.renderedHeight.roundToInt()
+                    val measured = if (width > 0 && height > 0) {
+                        measurable.measure(Constraints.fixed(width, height))
+                    } else measurable.measure(constraints)
+                    layout(constraints.maxWidth, constraints.maxHeight) {
+                        if (width > 0 && height > 0) measured.place(viewport.left.roundToInt(), viewport.top.roundToInt())
+                        else measured.place(0, 0)
+                    }
+                }
+            )
+            if (!model.ready) Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                CircularProgressIndicator(color = Color(0xFFADF0C8))
+                Text("等待电脑画面…", Modifier.padding(top = 14.dp), color = Color.White)
+            }
+        }
+    }
+}

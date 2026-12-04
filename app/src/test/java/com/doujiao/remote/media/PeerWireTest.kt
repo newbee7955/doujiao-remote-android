@@ -1,0 +1,89 @@
+package com.doujiao.remote.media
+
+import com.doujiao.remote.signal.TurnConfig
+import com.google.gson.JsonParser
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+import org.webrtc.IceCandidate
+import org.webrtc.RTCStats
+
+class PeerWireTest {
+    private fun json(raw: String) = JsonParser.parseString(raw).asJsonObject
+
+    @Test fun desktopOfferAndTrickleEnvelopes() {
+        val offer = PeerWire.offer("v=0\r\n")
+        assertEquals(json("""{"iceGeneration":0,"icePhase":"all","sdp":{"type":"offer","sdp":"v=0\r\n"}}"""), offer)
+        val ice = IceCandidate("0", 0, "candidate:1 1 UDP 1 192.0.2.1 12345 typ host")
+        assertEquals(ice, PeerWire.readCandidate(PeerWire.candidate(ice)))
+        val end = PeerWire.candidate(null)
+        assertEquals(json("""{"iceGeneration":0,"icePhase":"all","candidate":null}"""), end)
+        assertNull(PeerWire.readCandidate(end))
+    }
+
+    @Test fun onlyOurGenerationAndAnswerAreAccepted() {
+        val payload = json("""{"sdp":{"type":"answer","sdp":"v=0"}}""")
+        assertEquals("v=0", PeerWire.answer(payload))
+        payload.addProperty("iceGeneration", 1)
+        assertNull(PeerWire.answer(payload))
+        payload.addProperty("iceGeneration", "0")
+        assertNull(PeerWire.answer(payload))
+        assertNull(PeerWire.answer(PeerWire.offer("v=0")))
+        assertNull(PeerWire.answer(json("""{"sdp":false}""")))
+        assertNull(PeerWire.readCandidate(json("""{"candidate":{"candidate":"bad","sdpMLineIndex":-1}}""")))
+    }
+
+    @Test fun earlyIceWaitsForSetRemoteDescriptionSuccess() {
+        val received = mutableListOf<IceCandidate>()
+        val pending = RemoteIce { received.add(it) }
+        val ice = IceCandidate("0", 0, "candidate:1")
+        pending.add(ice)
+        assertEquals(emptyList<IceCandidate>(), received)
+        pending.descriptionSet()
+        pending.descriptionSet()
+        assertEquals(listOf(ice), received)
+        pending.add(IceCandidate("1", 1, "candidate:2"))
+        assertEquals(2, received.size)
+    }
+
+    @Test fun onlyExplicitDisplayControlMessageSuppliesScreenId() {
+        assertEquals("-123", PeerWire.display("""{"kind":"control","action":"display","displayId":"-123"}"""))
+        assertNull(PeerWire.display("""{"kind":"control","action":"display","displayId":123}"""))
+        assertNull(PeerWire.display("""{"kind":"control","action":"media-stats","displayId":"5"}"""))
+        assertNull(PeerWire.display("""{"kind":"control","action":"display","displayId":"1.5"}"""))
+        assertNull(PeerWire.display("""{"kind":"control","action":"display","displayId":"1234567890123456"}"""))
+        assertNull(PeerWire.display("oops"))
+    }
+
+    @Test fun onlyDeploymentUdpTurnEndpointsAreAlsoUsedForStun() {
+        val config = TurnConfig(
+            listOf("TURN:relay.example:3478?transport=UDP", "turns:secure.example:443", "turn:stream.example?transport=tcp"),
+            "test-user", "test-password"
+        )
+        val servers = iceConfiguration(config).iceServers
+        assertEquals(listOf("stun:relay.example:3478"), servers.first().urls)
+        assertEquals("", servers.first().username)
+        assertEquals(config.urls.map { it.lowercase() }, servers.last().urls)
+        assertEquals(config.username, servers.last().username)
+        assertEquals(config.credential, servers.last().password)
+        assertEquals(0, iceConfiguration(null).iceServers.size)
+    }
+
+    @Test fun routeUsesSelectedPairAndChecksBothCandidates() {
+        fun stat(id: String, type: String, vararg values: Pair<String, Any>) = RTCStats(1L, type, id, mapOf(*values))
+        val reports = listOf(
+            stat("t", "transport", "selectedCandidatePairId" to "chosen"),
+            stat("unused", "candidate-pair", "state" to "succeeded", "nominated" to true),
+            stat("chosen", "candidate-pair", "localCandidateId" to "l", "remoteCandidateId" to "r"),
+            stat("l", "local-candidate", "candidateType" to "host"),
+            stat("r", "remote-candidate", "candidateType" to "relay")
+        ).associateBy { it.id }.toMutableMap()
+        assertEquals("TURN 中继", PeerWire.route(reports))
+        reports["r"] = stat("r", "remote-candidate", "candidateType" to "host")
+        assertEquals("点对点直连", PeerWire.route(reports))
+        reports["l"] = stat("l", "local-candidate", "candidateType" to "srflx")
+        assertEquals("点对点直连", PeerWire.route(reports))
+        reports.remove("t")
+        assertNull(PeerWire.route(reports))
+    }
+}

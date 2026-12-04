@@ -12,8 +12,9 @@ android {
         applicationId = "com.doujiao.remote"
         minSdk = 26
         targetSdk = 36
-        versionCode = 2
-        versionName = "0.2.0"
+        versionCode = 3
+        versionName = "0.3.0"
+        ndk { abiFilters += setOf("arm64-v8a", "armeabi-v7a", "x86_64") }
     }
     buildFeatures { compose = true }
     compileOptions {
@@ -35,5 +36,6 @@ dependencies {
     implementation("com.google.code.gson:gson:2.11.0")
     implementation("org.bouncycastle:bcprov-jdk18on:1.80")
     implementation("androidx.lifecycle:lifecycle-viewmodel-ktx:2.8.7")
+    implementation("io.github.webrtc-sdk:android:144.7559.15")
     testImplementation("junit:junit:4.13.2")
 }

@@ -12,7 +12,8 @@ class SessionCoordinator(
     private val send: (String, String, JsonObject) -> Unit,
     private val schedule: (Long, () -> Unit) -> () -> Unit,
     private val approved: (Request, Boolean) -> Unit,
-    private val ended: (String) -> Unit
+    private val ended: (String) -> Unit,
+    private val media: (String, JsonObject) -> Unit = { _, _ -> }
 ) {
     var active: Request? = null
         private set
@@ -48,6 +49,7 @@ class SessionCoordinator(
         val request = active ?: return
         if (!request.matches(from, payload.string("sessionId"))) return
         when (type) {
+            "answer", "ice-candidate" -> if (!waiting) media(type, payload)
             "error" -> if (payload.string("code") == "PEER_OFFLINE") end("电脑不在线，请检查设备码和信令地址", false)
             "disconnect" -> end("电脑已断开连接", false)
             "session-response" -> {

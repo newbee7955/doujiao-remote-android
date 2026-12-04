@@ -1,0 +1,94 @@
+package com.doujiao.remote.media
+
+import com.google.gson.JsonObject
+import com.google.gson.JsonParser
+import org.webrtc.IceCandidate
+import org.webrtc.RTCStats
+
+/** One offer per approved session. The first ICE generation includes both direct and TURN routes. */
+internal object PeerWire {
+    private val displayId = Regex("-?[0-9]{1,15}")
+
+    private fun JsonObject.text(key: String) = get(key)?.takeIf {
+        it.isJsonPrimitive && it.asJsonPrimitive.isString
+    }?.asString
+
+    private fun JsonObject.number(key: String) = get(key)?.takeIf {
+        it.isJsonPrimitive && it.asJsonPrimitive.isNumber
+    }?.asString?.toIntOrNull()
+
+    private fun JsonObject.current() = !has("iceGeneration") || number("iceGeneration") == 0
+
+    private fun envelope() = JsonObject().apply {
+        addProperty("iceGeneration", 0)
+        addProperty("icePhase", "all")
+    }
+
+    fun offer(sdp: String) = envelope().apply {
+        add("sdp", JsonObject().apply {
+            addProperty("type", "offer")
+            addProperty("sdp", sdp)
+        })
+    }
+
+    fun candidate(ice: IceCandidate?) = envelope().apply {
+        add("candidate", ice?.let {
+            JsonObject().apply {
+                addProperty("candidate", it.sdp)
+                addProperty("sdpMid", it.sdpMid)
+                addProperty("sdpMLineIndex", it.sdpMLineIndex)
+            }
+        })
+    }
+
+    fun answer(payload: JsonObject): String? {
+        if (!payload.current()) return null
+        val sdp = payload["sdp"]?.takeIf { it.isJsonObject }?.asJsonObject ?: return null
+        return sdp.text("sdp")?.takeIf { sdp.text("type") == "answer" && it.isNotBlank() }
+    }
+
+    fun readCandidate(payload: JsonObject): IceCandidate? {
+        if (!payload.current()) return null
+        // The null end marker has no candidate to pass to libwebrtc's Android API.
+        val ice = payload["candidate"]?.takeIf { it.isJsonObject }?.asJsonObject ?: return null
+        val line = ice.text("candidate")?.takeIf { it.startsWith("candidate:") } ?: return null
+        val index = ice.number("sdpMLineIndex")?.takeIf { it >= 0 } ?: return null
+        return IceCandidate(ice.text("sdpMid") ?: "", index, line)
+    }
+
+    fun display(json: String): String? {
+        val msg = runCatching { JsonParser.parseString(json).asJsonObject }.getOrNull() ?: return null
+        if (msg.text("kind") != "control" || msg.text("action") != "display") return null
+        return msg.text("displayId")?.takeIf(displayId::matches)
+    }
+
+    fun route(reports: Map<String, RTCStats>): String? {
+        val selected = reports.values.firstNotNullOfOrNull {
+            if (it.type == "transport") it.members["selectedCandidatePairId"] as? String else null
+        } ?: return null
+        val pair = reports[selected]?.takeIf { it.type == "candidate-pair" } ?: return null
+        fun type(key: String) = (pair.members[key] as? String)?.let { reports[it]?.members?.get("candidateType") }
+        val local = type("localCandidateId") ?: return null
+        val remote = type("remoteCandidateId") ?: return null
+        return when {
+            local == "relay" || remote == "relay" -> "TURN 中继"
+            else -> "点对点直连"
+        }
+    }
+}
+
+/** setRemoteDescription is asynchronous even when a valid answer has already arrived. */
+internal class RemoteIce(private val submit: (IceCandidate) -> Unit) {
+    private val early = mutableListOf<IceCandidate>()
+    private var ready = false
+
+    fun add(candidate: IceCandidate) {
+        if (ready) submit(candidate) else if (early.size < 256) early.add(candidate)
+    }
+
+    fun descriptionSet() {
+        ready = true
+        early.forEach(submit)
+        early.clear()
+    }
+}

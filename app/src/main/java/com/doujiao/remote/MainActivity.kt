@@ -6,6 +6,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.compose.BackHandler
 import androidx.activity.viewModels
 import com.doujiao.remote.session.RemoteModel
+import com.doujiao.remote.ui.ViewerScreen
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -48,7 +49,12 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
-        setContent { MaterialTheme(colorScheme = palette) { ConnectionScreen(model) } }
+        setContent {
+            MaterialTheme(colorScheme = palette) {
+                val peer = model.peer
+                if (peer == null) ConnectionScreen(model) else ViewerScreen(model, peer)
+            }
+        }
     }
 
     override fun onStop() {
@@ -144,10 +150,10 @@ private fun ConnectionScreen(model: RemoteModel) {
                         Row(Modifier.fillMaxWidth().selectableGroup().padding(vertical = 8.dp)) {
                             for (mode in listOf(false, true)) {
                                 Row(Modifier.weight(1f).heightIn(min = 52.dp).selectable(
-                                    selected = control == mode, role = Role.RadioButton, enabled = !busy,
+                                    selected = control == mode, role = Role.RadioButton, enabled = !busy && !mode,
                                     onClick = { control = mode; checked = false }
                                 ), verticalAlignment = Alignment.CenterVertically) {
-                                    RadioButton(selected = control == mode, onClick = null)
+                                    RadioButton(selected = control == mode, enabled = !busy && !mode, onClick = null)
                                     Text(if (mode) "键鼠控制" else "仅查看", Modifier.padding(start = 8.dp),
                                         fontSize = 15.sp)
                                 }
@@ -169,7 +175,7 @@ private fun ConnectionScreen(model: RemoteModel) {
                         ) { Text(if (busy) "取消请求" else "请求协助", fontSize = 17.sp, fontWeight = FontWeight.Bold) }
                     }
                 }
-                Text("授权测试版 · 电脑确认后自动结束", Modifier.padding(top = 18.dp).align(Alignment.CenterHorizontally),
+                Text("看屏测试版 · 仅支持查看", Modifier.padding(top = 18.dp).align(Alignment.CenterHorizontally),
                     color = palette.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
             }
         }

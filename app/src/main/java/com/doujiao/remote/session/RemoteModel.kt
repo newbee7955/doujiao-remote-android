@@ -15,6 +15,7 @@ import com.doujiao.remote.media.TextState
 import com.doujiao.remote.input.InputSender
 import com.doujiao.remote.input.inputEnabled
 import com.doujiao.remote.signal.SignalClient
+import com.doujiao.remote.signal.SignalService
 import com.doujiao.remote.signal.TurnConfig
 import com.doujiao.remote.validateForm
 import com.google.gson.JsonObject
@@ -154,6 +155,8 @@ class RemoteModel(app: Application) : AndroidViewModel(app) {
         val epoch = ++generation
         registering = true
         status = "正在验证信令服务…"
+        // Start from the explicit connect action while the app is visible, before the async handshake.
+        val keepAlive = SignalService.start(getApplication())
         val listener = object : SignalClient.Listener {
             override fun onRegistered(code: String, turn: TurnConfig?) {
                 if (generation != epoch) return
@@ -161,7 +164,7 @@ class RemoteModel(app: Application) : AndroidViewModel(app) {
                 localCode = code
                 registering = false
                 this@RemoteModel.turn = turn
-                status = "信令已连接"
+                status = if (keepAlive) "信令已连接" else "信令已连接，系统限制后台运行，切换应用后可能离线"
             }
 
             override fun onSignal(type: String, from: String, payload: JsonObject) {
@@ -196,12 +199,18 @@ class RemoteModel(app: Application) : AndroidViewModel(app) {
 
     fun disconnect() = session.end("本次协助已结束")
 
+    fun onBackground() {
+        focus(false)
+        session.end(if (waiting) "已切到后台，协助请求已取消" else "已切到后台，本次协助已结束")
+    }
+
     fun shutdown(reason: String = "信令已断开", notifyPeer: Boolean = true) {
         if (client == null) return
         ++generation
         session.end(reason, notifyPeer)
         client?.close()
         client = null
+        SignalService.stop(getApplication())
         turn = null
         registering = false
         localCode = ""

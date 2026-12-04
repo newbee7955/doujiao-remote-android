@@ -58,7 +58,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onStop() {
-        if (!isChangingConfigurations) model.shutdown("已切到后台，连接已关闭")
+        if (!isChangingConfigurations) model.onBackground()
         super.onStop()
     }
 
@@ -130,7 +130,7 @@ private fun ConnectionScreen(model: RemoteModel) {
                 } else {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("本机  " + model.localCode, Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
-                        TextButton(onClick = { model.shutdown(); url = model.savedUrl }, enabled = !busy) { Text("更换服务") }
+                        TextButton(onClick = { model.shutdown(); url = model.savedUrl }, enabled = !busy) { Text("断开信令") }
                     }
                 }
                 if (model.status.isNotEmpty()) {

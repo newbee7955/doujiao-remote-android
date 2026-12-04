@@ -43,6 +43,11 @@ class SignalClient(context: Context, private val listener: Listener) {
         connection.dispatch { connection.open(url.trim()) }
     }
 
+    fun expectPeer(code: String?, key: String?) {
+        val connection = current ?: return
+        connection.dispatch { connection.protocol.expectPeer(code, key) }
+    }
+
     fun send(type: String, to: String, payload: JsonObject) {
         val connection = current ?: return
         val copy = payload.deepCopy()

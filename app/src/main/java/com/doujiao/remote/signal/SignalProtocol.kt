@@ -37,6 +37,10 @@ internal class SignalProtocol(
     private val gson = GsonBuilder().setStrictness(Strictness.STRICT).create()
     private val peerKeys = mutableMapOf<String, String>()
     private val seen = linkedMapOf<String, Long>()
+    private var expected: Pair<String?, String?>? = null
+    fun expectPeer(code: String?, key: String?) {
+        expected = if (code != null && key != null) code.grouped() to key else null
+    }
     private var challenged = false
     private var registered = false
     private var lastResponse = 0L
@@ -91,6 +95,7 @@ internal class SignalProtocol(
         val peer = from.grouped() ?: return
         if (peer == identity.code || msg.string("to").grouped() != identity.code) return
         val key = msg.string("publicKey") ?: return
+        if (expected?.let { it.first == peer && it.second != key } == true) return
         val sig = msg.string("sig") ?: return
         if (!DeviceIdentity.verify(key, WireCodec.peerMessage(msg), sig) || DeviceIdentity.codeOf(key) != peer) return
         val pinned = peerKeys[peer]

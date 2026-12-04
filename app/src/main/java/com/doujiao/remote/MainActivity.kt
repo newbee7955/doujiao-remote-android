@@ -148,6 +148,14 @@ private fun ConnectionScreen(model: RemoteModel) {
                 if (!online && device.isNotBlank()) {
                     Text("已选择电脑  " + device.chunked(3).joinToString(" "), Modifier.padding(top = 10.dp))
                 }
+                com.doujiao.remote.account.AccountPanel(if (online) model.savedUrl else url,
+                    model.localCode, !busy && !model.registering) { code, publicKey ->
+                    focus.clearFocus()
+                    device = code
+                    pairing = ""
+                    checked = false
+                    model.request(code, "", control, publicKey)
+                }
                 val computers = if (online) model.recent.filter { it.address == model.savedUrl } else model.recent
                 RecentComputers(computers, !busy && !model.registering, model::forget,
                     if (online) null else model::clearHistory) {

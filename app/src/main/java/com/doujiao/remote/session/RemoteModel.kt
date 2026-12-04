@@ -161,6 +161,7 @@ class RemoteModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun onEnded(reason: String) {
+        client?.expectPeer(null, null)
         cancelDisplayTimeout?.invoke()
         cancelDisplayTimeout = null
         input?.close()
@@ -215,7 +216,7 @@ class RemoteModel(app: Application) : AndroidViewModel(app) {
         socket.connect(url.trim())
     }
 
-    fun request(device: String, pairing: String, control: Boolean) {
+    fun request(device: String, pairing: String, control: Boolean, expectedPublicKey: String? = null) {
         if (localCode.isEmpty() || session.active != null || validateForm(device, pairing) != null) return
         if (normalizeDeviceCode(device) == normalizeDeviceCode(localCode)) {
             status = "请填写电脑设备码，不能连接本机"
@@ -223,6 +224,7 @@ class RemoteModel(app: Application) : AndroidViewModel(app) {
         }
         waiting = true
         status = "等待电脑确认，请在电脑上选择共享屏幕"
+        client?.expectPeer(device, expectedPublicKey)
         session.request(localCode, device, pairing.trim(), control)
     }
 

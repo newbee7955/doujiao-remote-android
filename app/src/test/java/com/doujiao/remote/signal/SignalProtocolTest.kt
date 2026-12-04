@@ -93,6 +93,16 @@ class SignalProtocolTest : SignalClient.Listener {
         assertEquals(peer.code, received.single().second)
     }
 
+    @Test fun accountRequestRequiresThePublicKeyFromItsDeviceListing() {
+        register()
+        protocol.expectPeer(peer.code, DeviceIdentity.generate().publicKey)
+        protocol.receive(signed().toString(), now)
+        assertTrue(received.isEmpty())
+        protocol.expectPeer(peer.code, peer.publicKey)
+        protocol.receive(signed().toString(), now)
+        assertEquals(1, received.size)
+    }
+
     @Test fun outboundOnlyAfterRegistrationAndNeverToSelf() {
         protocol.send("session-request", peer.code, JsonObject(), now)
         assertTrue(sent.isEmpty())

@@ -14,6 +14,10 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleStartEffect
 import com.doujiao.remote.BuildConfig
+import com.doujiao.remote.AssistanceOptions
+import com.doujiao.remote.validateForm
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import com.doujiao.remote.identity.DeviceIdentity
 import com.doujiao.remote.normalizeDeviceCode
 import kotlinx.coroutines.CancellationException
@@ -25,28 +29,31 @@ private enum class AccountMode(val label: String, val purpose: HumanPurpose) {
     Login("登录", HumanPurpose.Login), Register("注册", HumanPurpose.Register), Reset("找回密码", HumanPurpose.Reset)
 }
 
+internal enum class AccountArea { Devices, Settings, Hidden }
+
 @Composable
-internal fun AccountPanel(signal: String, localCode: String, enabled: Boolean, connect: (String, String) -> Unit,
+internal fun AccountPanel(signal: String, localCode: String, enabled: Boolean, area: AccountArea, openSettings: () -> Unit,
+    connect: (AccountDevice, String, Boolean) -> Unit,
     quickConnect: ((AccountApi, String, AccountDevice, AccountGrant, Boolean) -> Unit)? = null) {
     val origin = remember(signal) { accountOrigin(signal, BuildConfig.DEBUG) }
-    var open by remember(origin) { mutableStateOf(false) }
-    OutlinedButton(onClick = { open = !open }, modifier = Modifier.fillMaxWidth()) {
-        Text(if (open) "收起账号与设备" else "账号与我的设备")
-    }
-    if (!open) return
     if (origin == null) {
-        Text("请先填写有效的 WSS 信令地址。")
+        when (area) {
+            AccountArea.Devices -> Text("完成信令设置并登录账号后，即可在这里看到你的在线电脑。")
+            AccountArea.Settings -> Text("填写有效的 WSS 信令地址后即可登录。")
+            AccountArea.Hidden -> Unit
+        }
         return
     }
     key(origin) {
         val api = remember { AccountApi(signal, BuildConfig.DEBUG) }
-        AccountContent(api, localCode, enabled, connect, quickConnect)
+        AccountContent(api, localCode, enabled, area, openSettings, connect, quickConnect)
     }
 }
 
 @Composable
-private fun AccountContent(api: AccountApi, localCode: String, enabled: Boolean, connect: (String, String) -> Unit,
-    quickConnect: ((AccountApi, String, AccountDevice, AccountGrant, Boolean) -> Unit)? = null) {
+private fun AccountContent(api: AccountApi, localCode: String, enabled: Boolean, area: AccountArea, openSettings: () -> Unit,
+    connect: (AccountDevice, String, Boolean) -> Unit,
+    quickConnect: ((AccountApi, String, AccountDevice, AccountGrant, Boolean) -> Unit)?) {
     val context = LocalContext.current.applicationContext
     val vault = remember { AccountVault(context) }
     val scope = rememberCoroutineScope()
@@ -133,10 +140,35 @@ private fun AccountContent(api: AccountApi, localCode: String, enabled: Boolean,
     LifecycleStartEffect(Unit) {
         onStopOrDispose { password = ""; code = ""; invite = ""; proof = "" }
     }
-    Column(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text("账号服务  ${api.origin}", style = MaterialTheme.typography.bodySmall)
+    LaunchedEffect(area) {
+        if (area != AccountArea.Settings) { password = ""; code = ""; invite = ""; proof = "" }
+    }
+    if (area == AccountArea.Hidden) return
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         val auth = token
-        if (auth == null) {
+        val bound = localCode.isNotEmpty() && devices.any { it.kind == "android" && it.publicKey == ownKey && it.deviceCode == normalizeDeviceCode(localCode) }
+        if (area == AccountArea.Devices) {
+            if (auth == null) {
+                if (!busy) {
+                    Text("登录账号即可查看已绑定的电脑。没有账号也可以用设备码连接。")
+                    OutlinedButton(onClick = openSettings) { Text("前往账号登录") }
+                }
+            } else {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(account.ifBlank { "已保存的登录" }, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                    TextButton(enabled = !busy && enabled, onClick = { act { refresh(auth) } }) { Text("刷新设备") }
+                }
+                if (localCode.isBlank()) Text("连接信令服务后即可发起协助。")
+                if (!busy && devices.none { it.availableComputer }) Text("当前没有在线电脑，请在电脑端登录同一账号并绑定。")
+                OnlineComputers(devices.filter { it.availableComputer }, grants, ownKey, bound && verifiedBinding,
+                    enabled && !busy && localCode.isNotBlank() && account.isNotBlank(), connect,
+                    quickConnect?.let { quick -> { pc, grant, control -> quick(api, auth, pc, grant, control) } })
+                if (localCode.isNotBlank() && !busy && !bound) {
+                    TextButton(onClick = openSettings) { Text("前往绑定这部手机") }
+                }
+            }
+        } else if (auth == null) {
+            Text("账号服务  ${api.origin}", style = MaterialTheme.typography.bodySmall)
             Row {
                 AccountMode.entries.forEach { target ->
                     TextButton(enabled = !busy && target != mode, onClick = {
@@ -196,7 +228,7 @@ private fun AccountContent(api: AccountApi, localCode: String, enabled: Boolean,
             Text(account.ifBlank { "已保存的登录" }, style = MaterialTheme.typography.titleMedium)
             Row {
                 TextButton(enabled = !busy, onClick = { act { refresh(auth) } }) { Text("刷新设备") }
-                TextButton(enabled = !busy, onClick = {
+                TextButton(enabled = !busy && enabled, onClick = {
                     act {
                         val revoked = withContext(Dispatchers.IO) {
                             try { api.logout(auth); true }
@@ -208,7 +240,6 @@ private fun AccountContent(api: AccountApi, localCode: String, enabled: Boolean,
                     }
                 }) { Text("退出登录") }
             }
-            val bound = localCode.isNotEmpty() && devices.any { it.kind == "android" && it.publicKey == ownKey && it.deviceCode == normalizeDeviceCode(localCode) }
             OutlinedButton(enabled = !busy && enabled && localCode.isNotBlank(), onClick = {
                 act {
                     withContext(Dispatchers.IO) { api.bind(auth, DeviceIdentity.load(context), Build.MODEL.orEmpty().ifBlank { "Android 手机" }.take(64)) }
@@ -218,31 +249,6 @@ private fun AccountContent(api: AccountApi, localCode: String, enabled: Boolean,
                     note = "这部手机已绑定。"
                 }
             }) { Text(if (bound) "重新验证这部手机" else "绑定这部手机") }
-            Text("我的在线电脑", style = MaterialTheme.typography.titleSmall)
-            val computers = devices.filter { it.availableComputer }
-            if (computers.isEmpty()) Text("当前没有在线电脑，请在电脑端登录同一账号并绑定。")
-            if (localCode.isBlank()) Text("先连接信令服务，即可绑定手机或向电脑请求协助。")
-            computers.forEach { pc ->
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text(pc.name); Text(pc.deviceCode.chunked(3).joinToString(" "), style = MaterialTheme.typography.bodySmall)
-                    }
-                    TextButton(enabled = !busy && enabled && localCode.isNotBlank() && account.isNotBlank(), onClick = {
-                        connect(pc.deviceCode, pc.publicKey)
-                    }) { Text("请求协助") }
-                }
-                val grant = grants.firstOrNull { it.allows(ownKey, pc.publicKey, "view") }
-                if (quickConnect != null && grant != null && bound && verifiedBinding) {
-                    Row {
-                        OutlinedButton(enabled = !busy && enabled, onClick = {
-                            quickConnect(api, auth, pc, grant, false)
-                        }) { Text("免确认查看") }
-                        if (grant.permission == "control") OutlinedButton(enabled = !busy && enabled, onClick = {
-                            quickConnect(api, auth, pc, grant, true)
-                        }) { Text("免确认控制") }
-                    }
-                }
-            }
             AccountManagement(devices, grants, !busy && enabled, unbind = { item ->
                 act {
                     withContext(Dispatchers.IO) { api.unbind(auth, item.publicKey) }
@@ -263,6 +269,58 @@ private fun AccountContent(api: AccountApi, localCode: String, enabled: Boolean,
         }
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         if (note.isNotBlank()) Text(note, style = MaterialTheme.typography.bodyMedium)
+    }
+}
+
+@Composable
+private fun OnlineComputers(computers: List<AccountDevice>, grants: List<AccountGrant>, ownKey: String,
+    verifiedPhone: Boolean, enabled: Boolean, connect: (AccountDevice, String, Boolean) -> Unit,
+    quickConnect: ((AccountDevice, AccountGrant, Boolean) -> Unit)?) {
+    var selectedKey by remember { mutableStateOf<String?>(null) }
+    val selected = computers.firstOrNull { it.publicKey == selectedKey }
+    computers.forEach { pc ->
+        OutlinedCard(modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(horizontal = 14.dp, vertical = 8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(pc.name, style = MaterialTheme.typography.titleMedium)
+                        Text(pc.deviceCode.chunked(3).joinToString(" "), style = MaterialTheme.typography.bodySmall)
+                    }
+                    TextButton(enabled = enabled, onClick = { selectedKey = pc.publicKey }) { Text("请求协助…") }
+                }
+                val grant = grants.firstOrNull { it.allows(ownKey, pc.publicKey, "view") }
+                if (quickConnect != null && grant != null && verifiedPhone) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        OutlinedButton(enabled = enabled, onClick = { quickConnect(pc, grant, false) }) { Text("免确认查看") }
+                        if (grant.permission == "control") OutlinedButton(enabled = enabled,
+                            onClick = { quickConnect(pc, grant, true) }) { Text("免确认控制") }
+                    }
+                }
+            }
+        }
+    }
+    if (selected != null && enabled) key(selected.publicKey) {
+        var pairing by remember { mutableStateOf("") }
+        var control by remember { mutableStateOf(false) }
+        var checked by remember { mutableStateOf(false) }
+        LifecycleStartEffect(Unit) { onStopOrDispose { pairing = "" } }
+        AlertDialog(onDismissRequest = { selectedKey = null }, title = { Text("请求远程协助") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("${selected.name} · ${selected.deviceCode.chunked(3).joinToString(" ")}")
+                    Text("发送后，由这台电脑的使用者确认本次权限。")
+                    AssistanceOptions(pairing, { pairing = it; checked = false }, control, { control = it }, true,
+                        checked && validateForm(selected.deviceCode, pairing) != null)
+                }
+            }, dismissButton = { TextButton(onClick = { selectedKey = null }) { Text("取消") } },
+            confirmButton = { Button(onClick = {
+                checked = true
+                if (validateForm(selected.deviceCode, pairing) == null) {
+                    selectedKey = null
+                    connect(selected, pairing.trim(), control)
+                    pairing = ""
+                }
+            }) { Text("发送请求") } })
     }
 }
 

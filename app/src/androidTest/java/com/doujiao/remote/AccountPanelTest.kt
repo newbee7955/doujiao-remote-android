@@ -9,7 +9,6 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.platform.app.InstrumentationRegistry
-import com.doujiao.remote.account.AccountPanel
 import com.doujiao.remote.account.*
 import com.doujiao.remote.identity.DeviceIdentity
 import androidx.compose.ui.test.*
@@ -38,9 +37,8 @@ class AccountPanelTest {
 
     @Test fun signUpAndRecoveryCanBeOpenedWithoutAttachingThePhone() {
         compose.runOnUiThread { showAccount { MaterialTheme {
-            AccountPanel("wss://account-ui.invalid/ws", "", true, { _, _ -> })
+            AccountPanel("wss://account-ui.invalid/ws", "", true, AccountArea.Settings, {}, { _, _, _ -> })
         } } }
-        compose.onNodeWithText("账号与我的设备").performClick()
         clickEnabled("注册")
         compose.waitUntil(8000) { compose.onNodeWithText("发送验证码").isDisplayed() && compose.onNodeWithText("邀请码（如需）").isDisplayed() }
         clickEnabled("找回密码")
@@ -52,34 +50,57 @@ class AccountPanelTest {
         val phone = DeviceIdentity.load(context)
         val pc = DeviceIdentity.generate()
         val another = DeviceIdentity.generate()
+        val permission = java.util.concurrent.atomic.AtomicReference("view")
         fun row(id: DeviceIdentity, kind: String, name: String) =
             """{"deviceCode":"${id.code}","publicKey":"${id.publicKey}","kind":"$kind","online":true,"name":"$name","lastSeenAt":null}"""
         val server = LoopbackServer { _, path, _, _ -> HttpReply(200, when (path.substringAfterLast('/')) {
             "me" -> """{"email":"owner@example.invalid"}"""
             "challenge" -> """{"challenge":"0123456789abcdef0123456789abcdef"}"""
             "devices" -> """{"devices":[${row(phone,"android","手机")},${row(pc,"windows","书房")},${row(another,"windows","客厅")}]}"""
-            "grants" -> """{"grants":[{"grantId":"g","controllerKey":"${phone.publicKey}","targetKey":"${pc.publicKey}","permission":"view"}]}"""
+            "grants" -> """{"grants":[{"grantId":"g","controllerKey":"${phone.publicKey}","targetKey":"${pc.publicKey}","permission":"${permission.get()}"}]}"""
             else -> "{}"
         }) }
         val signal = "ws://127.0.0.1:${server.port}/signal"
         val vault = AccountVault(context)
         val origin = requireNotNull(accountOrigin(signal, true))
         var selected = ""
+        val attended = mutableListOf<Triple<String, String, Boolean>>()
         try {
             vault.save(origin,"fixture")
             compose.runOnUiThread { showAccount {
                 MaterialTheme { Column(Modifier.verticalScroll(rememberScrollState())) {
-                    AccountPanel(signal, phone.code, true, { _, _ -> }) { _, _, item, _, ctrl ->
+                    AccountPanel(signal, phone.code, true, AccountArea.Devices, {}, { item, pair, ctrl ->
+                        attended += Triple(item.publicKey, pair, ctrl)
+                    }) { _, _, item, _, ctrl ->
                         selected = item.publicKey + ctrl
                     }
                 } }
             } }
-            compose.onNodeWithText("账号与我的设备").performClick()
             compose.waitUntil(8000) { compose.onAllNodesWithText("免确认查看").fetchSemanticsNodes().isNotEmpty() }
-            compose.onAllNodesWithText("请求协助").assertCountEquals(2)
+            compose.onAllNodesWithText("请求协助…").assertCountEquals(2)
             compose.onNodeWithText("免确认控制").assertDoesNotExist()
+            compose.onAllNodesWithText("请求协助…")[1].performScrollTo().performClick()
+            compose.onNodeWithText("客厅 · ${another.code}").assertExists()
+            compose.onNodeWithText("仅查看").assertIsSelected()
+            compose.runOnIdle { assertTrue(attended.isEmpty()) }
+            clickEnabled("取消")
+            compose.onAllNodesWithText("请求协助…")[0].performScrollTo().performClick()
+            compose.onNodeWithText("书房 · ${pc.code}").assertExists()
+            compose.onNodeWithText("一次性配对码（选填）").performTextInput("12")
+            clickEnabled("发送请求")
+            compose.onNodeWithText("配对码需要 6 位数字，也可以留空").assertExists()
+            compose.runOnIdle { assertTrue(attended.isEmpty()) }
+            compose.onNodeWithText("一次性配对码（选填）").performTextReplacement("123456")
+            compose.onNodeWithText("键鼠控制").performScrollTo().performClick()
+            clickEnabled("发送请求")
+            compose.runOnIdle { assertEquals(listOf(Triple(pc.publicKey, "123456", true)), attended) }
             clickEnabled("免确认查看")
             compose.runOnIdle { assertEquals(pc.publicKey + false, selected) }
+
+            permission.set("control")
+            clickEnabled("刷新设备")
+            clickEnabled("免确认控制")
+            compose.runOnIdle { assertEquals(pc.publicKey + true, selected) }
         } finally { vault.forget(origin); server.close() }
     }
 
@@ -124,9 +145,8 @@ class AccountPanelTest {
         val origin = requireNotNull(accountOrigin(signal, true))
         try {
             compose.runOnUiThread { showAccount {
-                MaterialTheme { Column(Modifier.verticalScroll(rememberScrollState())) { AccountPanel(signal,"",true,{ _, _ -> }) } }
+                MaterialTheme { Column(Modifier.verticalScroll(rememberScrollState())) { AccountPanel(signal,"",true,AccountArea.Settings, {}, { _, _, _ -> }) } }
             } }
-            compose.onNodeWithText("账号与我的设备").performClick()
             compose.onNodeWithText("邮箱").performTextInput("owner@example.invalid")
             compose.onNodeWithText("密码").performTextInput("example-password")
             clickEnabled("登录账号")
@@ -151,9 +171,8 @@ class AccountPanelTest {
         try {
             vault.save(origin,"expired")
             compose.runOnUiThread { showAccount { MaterialTheme {
-                AccountPanel(signal,"",true,{ _, _ -> })
+                AccountPanel(signal,"",true,AccountArea.Settings, {}, { _, _, _ -> })
             } } }
-            compose.onNodeWithText("账号与我的设备").performClick()
             compose.waitUntil(8000) { compose.onAllNodesWithText("登录已失效，请重新登录。").fetchSemanticsNodes().isNotEmpty() }
             assertNull(vault.read(origin))
             compose.onNodeWithText("登录账号").assertExists()

@@ -38,6 +38,16 @@ class LeaseGuardTest {
         assertFalse(guard.allowsMedia)
         assertEquals(1, closed)
     }
+
+    @Test fun waitingForDesktopAndLosingAnEstablishedLeaseHaveDifferentMessages() {
+        for (failure in LeaseFailure.entries) {
+            assertFalse(failure.message(true).contains("已撤销"))
+            assertFalse(failure.message(false).contains("已撤销"))
+        }
+        assertTrue(LeaseFailure.Deadline.message(true).contains("电脑未应答"))
+        assertTrue(LeaseFailure.CheckUnavailable.message(false).contains("重新验证"))
+        assertTrue(LeaseFailure.BindingChanged.message(false).contains("不匹配"))
+    }
     @Test fun aDelayedReplyCannotAddItsTransitTimeToTheLocalAllowance() {
         val guard = guard()
         guard.start(status())

@@ -8,7 +8,8 @@ import androidx.activity.viewModels
 import com.doujiao.remote.session.RemoteModel
 import com.doujiao.remote.ui.ViewerScreen
 import com.doujiao.remote.ui.RecentComputers
-import kotlinx.coroutines.launch
+import com.doujiao.remote.account.AccountPanel
+import com.doujiao.remote.account.AccountArea
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -33,7 +34,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.LifecycleStartEffect
 
 private val palette = lightColorScheme(
@@ -82,157 +82,168 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+private enum class HomePage(val label: String) {
+    Devices("设备"), Manual("手动连接"), Settings("账号与设置")
+}
+
 @Composable
 private fun ConnectionScreen(model: RemoteModel) {
+    var page by rememberSaveable { mutableStateOf(HomePage.Devices) }
     var url by remember { mutableStateOf(model.savedUrl) }
-    val online = model.localCode.isNotEmpty()
-    val busy = model.waiting
-    BackHandler(busy) { model.disconnect() }
     var device by rememberSaveable { mutableStateOf("") }
     var pairing by remember(model.localCode) { mutableStateOf("") }
     var control by remember(model.localCode) { mutableStateOf(false) }
-    LaunchedEffect(busy) { if (!busy) control = false }
     var checked by remember { mutableStateOf(false) }
+    val online = model.localCode.isNotBlank()
+    val busy = model.waiting
+    val enabled = !busy && !model.registering
     val focus = LocalFocusManager.current
-    val scroll = rememberScrollState()
-    val scope = rememberCoroutineScope()
-    val issue = if (checked) validateForm(device, pairing) else null
+    fun navigate(to: HomePage) {
+        if (page == to) return
+        focus.clearFocus()
+        pairing = ""
+        checked = false
+        control = false
+        page = to
+    }
+    BackHandler(enabled = busy || page != HomePage.Devices) {
+        if (busy) model.disconnect() else navigate(HomePage.Devices)
+    }
     LifecycleStartEffect(Unit) {
         onStopOrDispose { pairing = ""; checked = false }
     }
-
+    val scroll = key(page) { rememberScrollState() }
     Surface(Modifier.fillMaxSize(), color = palette.background) {
-        Column(
-            Modifier.safeDrawingPadding().imePadding().verticalScroll(scroll)
-                .padding(horizontal = 22.dp, vertical = 24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Column(Modifier.widthIn(max = 500.dp).fillMaxWidth()) form@{
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Image(painterResource(R.drawable.remote), contentDescription = null)
-                    Text(stringResource(R.string.app_name), Modifier.padding(start = 12.dp).weight(1f),
-                        style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                    Text(if (online) "信令在线" else if (model.registering) "连接中" else "未连接", Modifier.background(palette.primaryContainer, RoundedCornerShape(30.dp))
-                        .padding(horizontal = 12.dp, vertical = 6.dp), color = palette.onPrimaryContainer, fontSize = 13.sp)
+        Column(Modifier.safeDrawingPadding().imePadding(), horizontalAlignment = Alignment.CenterHorizontally) {
+            Row(Modifier.widthIn(max = 560.dp).fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Image(painterResource(R.drawable.remote), contentDescription = null, Modifier.size(36.dp))
+                Text(stringResource(R.string.app_name), Modifier.padding(start = 10.dp).weight(1f),
+                    style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Text(if (online) "信令在线" else if (model.registering) "连接中" else "信令未连接",
+                    Modifier.background(palette.primaryContainer, RoundedCornerShape(30.dp)).padding(horizontal = 12.dp, vertical = 6.dp),
+                    color = palette.onPrimaryContainer, style = MaterialTheme.typography.labelMedium)
+            }
+            TabRow(selectedTabIndex = page.ordinal, modifier = Modifier.widthIn(max = 560.dp)) {
+                HomePage.entries.forEach { to ->
+                    Tab(selected = page == to, onClick = { navigate(to) }, text = { Text(to.label) })
                 }
-                Spacer(Modifier.height(20.dp))
-                Text("连接电脑", style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
-                Text("手机和电脑需使用同一信令地址。", Modifier.padding(top = 6.dp, bottom = 12.dp),
-                    color = palette.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
-                if (!online) {
-                    OutlinedTextField(
-                        value = url, onValueChange = { url = it; device = "" }, enabled = !model.registering,
-                        modifier = Modifier.fillMaxWidth(), label = { Text("信令地址") },
-                        placeholder = { Text("wss://服务器地址/v1/signal") }, singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-                        shape = RoundedCornerShape(12.dp)
-                    )
+            }
+            if (model.status.isNotBlank() || busy) {
+                Surface(color = palette.primaryContainer, modifier = Modifier.widthIn(max = 560.dp).fillMaxWidth()) {
+                    Row(Modifier.padding(horizontal = 18.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(model.status, Modifier.weight(1f).padding(vertical = 4.dp), style = MaterialTheme.typography.bodyMedium)
+                        if (busy) TextButton(onClick = model::disconnect) { Text("取消请求") }
+                    }
+                }
+            }
+            Column(Modifier.widthIn(max = 560.dp).fillMaxWidth().verticalScroll(scroll).padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                when (page) {
+                    HomePage.Devices -> Heading("我的在线电脑", "选择电脑发起协助，或使用这部手机已有的免确认授权。")
+                    HomePage.Manual -> Heading("用设备码连接", "向电脑使用者索取设备码，对方确认后开始共享。")
+                    HomePage.Settings -> Heading("信令服务", "手机和电脑需要连接同一信令服务。")
+                }
+                if (page == HomePage.Settings) {
+                    if (online) {
+                        Text(model.savedUrl, style = MaterialTheme.typography.bodySmall)
+                        Text("本机设备码  ${model.localCode}")
+                        OutlinedButton(enabled = !busy, onClick = { model.shutdown(); url = model.savedUrl }) { Text("断开信令") }
+                    } else {
+                        OutlinedTextField(url, { url = it; device = "" }, Modifier.fillMaxWidth(), enabled = !model.registering,
+                            label = { Text("信令地址") }, placeholder = { Text("wss://服务器地址/v1/signal") },
+                            singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri))
+                        Button(onClick = {
+                            focus.clearFocus()
+                            if (model.registering) model.shutdown() else model.register(url)
+                        }, enabled = model.registering || url.isNotBlank()) { Text(if (model.registering) "取消连接" else "连接信令服务") }
+                    }
+                    HorizontalDivider()
+                    Text("账号", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                } else if (!online) {
+                    OutlinedButton(onClick = {
+                        if (url.isBlank()) navigate(HomePage.Settings) else model.register(url)
+                    }, enabled = !model.registering) {
+                        Text(if (model.registering) "正在连接信令服务…" else if (url.isBlank()) "设置信令地址" else "连接信令服务")
+                    }
+                }
+                AccountPanel(if (online) model.savedUrl else url, model.localCode, enabled,
+                    area = when (page) {
+                        HomePage.Devices -> AccountArea.Devices
+                        HomePage.Settings -> AccountArea.Settings
+                        HomePage.Manual -> AccountArea.Hidden
+                    }, openSettings = { navigate(HomePage.Settings) }, connect = { pc, code, requestedControl ->
+                        focus.clearFocus()
+                        model.request(pc.deviceCode, code, requestedControl, pc.publicKey)
+                    }, quickConnect = { api, auth, pc, grant, requestedControl ->
+                        focus.clearFocus()
+                        model.requestTrusted(api, auth, pc, grant, requestedControl)
+                    })
+                if (page == HomePage.Manual) {
+                    val issue = if (checked) validateForm(device, pairing) else null
+                    OutlinedTextField(device, { device = it; checked = false }, Modifier.fillMaxWidth(), enabled = !busy,
+                        label = { Text("电脑设备码") }, placeholder = { Text("输入 9 位数字") }, singleLine = true,
+                        isError = issue == FormIssue.DEVICE, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+                    if (issue == FormIssue.DEVICE) ErrorHint("设备码需要 9 位数字，可用空格分组")
+                    AssistanceOptions(pairing, { pairing = it; checked = false }, control, { control = it },
+                        !busy, issue == FormIssue.PAIRING)
                     Button(onClick = {
                         focus.clearFocus()
-                        if (model.registering) model.shutdown() else model.register(url)
-                    }, modifier = Modifier.fillMaxWidth().padding(top = 10.dp).heightIn(min = 48.dp)) {
-                        Text(if (model.registering) "取消连接" else "连接信令服务")
-                    }
-                } else {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("本机  " + model.localCode, Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
-                        TextButton(onClick = { model.shutdown(); url = model.savedUrl }, enabled = !busy) { Text("断开信令") }
-                    }
-                }
-                if (model.status.isNotEmpty()) {
-                    Text(model.status, Modifier.padding(vertical = 10.dp), color = palette.primary)
-                }
-                if (!online && device.isNotBlank()) {
-                    Text("已选择电脑  " + device.chunked(3).joinToString(" "), Modifier.padding(top = 10.dp))
-                }
-                com.doujiao.remote.account.AccountPanel(if (online) model.savedUrl else url,
-                    model.localCode, !busy && !model.registering, connect = { code, publicKey ->
-                    focus.clearFocus()
-                    device = code
-                    pairing = ""
-                    checked = false
-                    model.request(code, "", control, publicKey)
-                }, quickConnect = { api, auth, pc, grant, requestedControl ->
-                    focus.clearFocus()
-                    model.requestTrusted(api, auth, pc, grant, requestedControl)
-                })
-                val computers = if (online) model.recent.filter { it.address == model.savedUrl } else model.recent
-                RecentComputers(computers, !busy && !model.registering, model::forget,
-                    if (online) null else model::clearHistory) {
-                    focus.clearFocus()
-                    url = it.address
-                    device = it.device
-                    pairing = ""
-                    checked = false
-                    control = false
-                    scope.launch { scroll.animateScrollTo(0) }
-                }
-                if (!online) return@form
-                Surface(shape = RoundedCornerShape(24.dp)) {
-                    Column(Modifier.padding(20.dp)) {
-                        Text("电脑设备码", fontWeight = FontWeight.SemiBold)
-                        OutlinedTextField(
-                            value = device, enabled = !busy, onValueChange = { device = it; checked = false },
-                            modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
-                            placeholder = { Text("输入 9 位数字") }, singleLine = true,
-                            textStyle = MaterialTheme.typography.titleLarge.copy(letterSpacing = 2.sp),
-                            shape = RoundedCornerShape(12.dp), isError = issue == FormIssue.DEVICE,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
-                        )
-                        if (issue == FormIssue.DEVICE) ErrorHint("设备码需要 9 位数字，可用空格分组")
-                        Spacer(Modifier.height(20.dp))
-                        Text("一次性配对码（选填）", fontWeight = FontWeight.SemiBold)
-                        OutlinedTextField(
-                            value = pairing, enabled = !busy, onValueChange = { pairing = it; checked = false },
-                            modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
-                            placeholder = { Text("输入 6 位数字") }, singleLine = true,
-                            visualTransformation = PasswordVisualTransformation(),
-                            shape = RoundedCornerShape(12.dp), isError = issue == FormIssue.PAIRING,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword)
-                        )
-                        if (issue == FormIssue.PAIRING) ErrorHint("配对码需要 6 位数字，也可以留空")
-                        Spacer(Modifier.height(24.dp))
-                        Text("协助模式", fontWeight = FontWeight.SemiBold)
-                        Row(Modifier.fillMaxWidth().selectableGroup().padding(vertical = 8.dp)) {
-                            for (mode in listOf(false, true)) {
-                                Row(Modifier.weight(1f).heightIn(min = 52.dp).selectable(
-                                    selected = control == mode, role = Role.RadioButton, enabled = !busy,
-                                    onClick = { control = mode; checked = false }
-                                ), verticalAlignment = Alignment.CenterVertically) {
-                                    RadioButton(selected = control == mode, enabled = !busy, onClick = null)
-                                    Text(if (mode) "键鼠控制" else "仅查看", Modifier.padding(start = 8.dp),
-                                        fontSize = 15.sp)
-                                }
-                            }
+                        checked = true
+                        if (validateForm(device, pairing) == null) {
+                            model.request(device, pairing, control)
+                            pairing = ""
+                            control = false
                         }
-                        if (control) Text(
-                            "点电脑上的输入框即可打字。切到后台会暂停输入，返回后继续控制。",
-                            Modifier.padding(bottom = 12.dp), style = MaterialTheme.typography.bodySmall
-                        )
-                        Button(
-                            onClick = {
-                                focus.clearFocus()
-                                if (busy) model.disconnect() else {
-                                    checked = true
-                                    if (validateForm(device, pairing) == null) {
-                                        model.request(device, pairing, control)
-                                        pairing = ""
-                                    }
-                                }
-                            },
-                            modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp),
-                            shape = RoundedCornerShape(14.dp)
-                        ) { Text(if (busy) "取消请求" else "请求协助", fontSize = 17.sp, fontWeight = FontWeight.Bold) }
+                    }, enabled = online && !busy, modifier = Modifier.fillMaxWidth()) { Text("发送请求") }
+                }
+                if (page == HomePage.Devices) {
+                    val computers = if (online) model.recent.filter { it.address == model.savedUrl } else model.recent
+                    RecentComputers(computers, enabled, model::forget, if (online) null else model::clearHistory) {
+                        navigate(HomePage.Manual)
+                        url = it.address
+                        device = it.device
                     }
                 }
-                Text("本次权限由电脑使用者确认", Modifier.padding(top = 18.dp).align(Alignment.CenterHorizontally),
-                    color = palette.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
             }
         }
     }
 }
 
 @Composable
+private fun Heading(title: String, description: String) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+        Text(description, style = MaterialTheme.typography.bodyMedium, color = palette.onSurfaceVariant)
+    }
+}
+
+@Composable
+internal fun AssistanceOptions(pairing: String, changePairing: (String) -> Unit, control: Boolean,
+                               changeControl: (Boolean) -> Unit, enabled: Boolean, pairingError: Boolean) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        OutlinedTextField(pairing, changePairing, Modifier.fillMaxWidth(), enabled = enabled,
+            label = { Text("一次性配对码（选填）") }, placeholder = { Text("输入 6 位数字") }, singleLine = true,
+            visualTransformation = PasswordVisualTransformation(), isError = pairingError,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword))
+        if (pairingError) ErrorHint("配对码需要 6 位数字，也可以留空")
+        Text("协助模式", style = MaterialTheme.typography.titleSmall)
+        Row(Modifier.fillMaxWidth().selectableGroup()) {
+            for (mode in listOf(false, true)) {
+                Row(Modifier.weight(1f).heightIn(min = 48.dp).selectable(
+                    selected = control == mode, role = Role.RadioButton, enabled = enabled,
+                    onClick = { changeControl(mode) }
+                ), verticalAlignment = Alignment.CenterVertically) {
+                    RadioButton(selected = control == mode, enabled = enabled, onClick = null)
+                    Text(if (mode) "键鼠控制" else "仅查看", Modifier.padding(start = 6.dp))
+                }
+            }
+        }
+        if (control) Text("对方允许后可操作键鼠。切到后台会暂停输入。", style = MaterialTheme.typography.bodySmall)
+    }
+}
+
+@Composable
 private fun ErrorHint(message: String) {
-    Text(message, Modifier.padding(top = 6.dp), color = palette.error, style = MaterialTheme.typography.bodySmall)
+    Text(message, color = palette.error, style = MaterialTheme.typography.bodySmall)
 }

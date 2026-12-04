@@ -12,8 +12,8 @@ android {
         applicationId = "com.doujiao.remote"
         minSdk = 26
         targetSdk = 36
-        versionCode = 11
-        versionName = "0.11.0"
+        versionCode = 12
+        versionName = "0.12.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("boolean", "RELAY_TEST_ONLY", (providers.gradleProperty("relayTest").orNull == "true").toString())
         ndk { abiFilters += setOf("arm64-v8a", "armeabi-v7a", "x86_64") }

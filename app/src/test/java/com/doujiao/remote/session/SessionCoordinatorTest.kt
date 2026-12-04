@@ -110,6 +110,16 @@ class SessionCoordinatorTest {
         assertNull(session.active)
     }
 
+    @Test fun aBusyComputerAndAnUnavailableTrustGrantHaveDistinctReplies() {
+        for (reason in listOf("peer-busy","trusted-unavailable")) {
+            session.request(local,peer,"",true,"s_test",if(reason=="peer-busy") null else "lease")
+            session.receive("session-response",peer,JsonObject().apply {
+                addProperty("sessionId","s_test"); addProperty("accepted",false); addProperty("reason",reason)
+            })
+        }
+        assertTrue(ends[0].contains("忙"));assertTrue(ends[1].contains("免确认"));assertTrue(grants.isEmpty())
+    }
+
     @Test fun oldTimeoutAndResponsesCannotAffectNewRequest() {
         val old = request()
         val deadline = timeout

@@ -24,13 +24,27 @@ internal fun AccountApi.checkLease(token: String, leaseId: String, sessionId: St
 }
 internal fun AccountApi.endLease(token: String, leaseId: String) { call("leases/end",token,json("leaseId" to leaseId)) }
 
+internal enum class LeaseFailure {
+    Deadline, CheckUnavailable, BindingChanged, SessionEnded;
+
+    fun message(waitingForDesktop: Boolean): String = when (this) {
+        BindingChanged -> "本次会话与设备授权不匹配，连接已关闭"
+        CheckUnavailable -> if (waitingForDesktop) "电脑尚未应答，无法重新验证本次连接，请检查两端网络后重试"
+            else "无法重新验证本次连接，协助已停止，请检查两端网络"
+        Deadline -> if (waitingForDesktop) "电脑未应答，本次连接已超时。请确认电脑已解锁并保持信令在线"
+            else "本次连接的授权核验已超时，协助已停止"
+        SessionEnded -> if (waitingForDesktop) "电脑尚未应答，本次免确认连接已结束。请检查电脑状态后重试"
+            else "本次免确认连接已结束，请刷新设备列表查看当前授权"
+    }
+}
+
 /** Main-thread state. An outstanding HTTP request cannot suspend the separate expiry timer. */
 internal class LeaseGuard(
     private val grant: AccountGrant, private val session: String, private val requested: String,
     private val wall: () -> Long, private val elapsed: () -> Long,
     private val schedule: (Long, () -> Unit) -> () -> Unit,
     private val check: ((LeaseStatus?) -> Unit) -> Unit,
-    private val denied: () -> Unit, private val verified: () -> Unit
+    private val denied: (LeaseFailure) -> Unit, private val verified: () -> Unit
 ) {
     private var closed = false
     private var foreground = true
@@ -44,22 +58,24 @@ internal class LeaseGuard(
     private fun accept(status: LeaseStatus?, requestedAt: Long) {
         if (closed) return
         val now = elapsed()
-        if (expiry != 0L && now >= expiry || status == null || status.grantId != grant.id ||
+        if (expiry != 0L && now >= expiry) return fail(LeaseFailure.Deadline)
+        if (status == null) return fail(LeaseFailure.CheckUnavailable)
+        if (status.grantId != grant.id ||
             status.sessionId != session || status.controllerKey != grant.controllerKey || status.targetKey != grant.targetKey ||
-            status.permission != requested || !grant.allows(status.controllerKey,status.targetKey,requested)) return fail()
+            status.permission != requested || !grant.allows(status.controllerKey,status.targetKey,requested)) return fail(LeaseFailure.BindingChanged)
         // A delayed response may already be stale. Charge transit time to the monotonic budget.
         val ttl = minOf(status.expiresAt - wall(), 25_000L - (now - requestedAt))
-        if (ttl <= 0) return fail()
+        if (ttl <= 0) return fail(LeaseFailure.Deadline)
         expiry = now + ttl
         cancelExpiry?.invoke()
-        cancelExpiry = schedule(ttl) { if (!closed && elapsed() >= expiry) fail() }
+        cancelExpiry = schedule(ttl) { if (!closed && elapsed() >= expiry) fail(LeaseFailure.Deadline) }
         cancelPoll?.invoke()
         cancelPoll = schedule(minOf(7_000L,(ttl / 2).coerceAtLeast(250))) { checkNow() }
         if (foreground && !verifiedForeground) { verifiedForeground = true; verified() }
     }
     private fun checkNow() {
         if (closed) return
-        if (elapsed() >= expiry) return fail()
+        if (elapsed() >= expiry) return fail(LeaseFailure.Deadline)
         cancelPoll?.invoke(); cancelPoll = null
         val current = ++version
         val requestedAt = elapsed()
@@ -71,7 +87,7 @@ internal class LeaseGuard(
         foreground = true
         checkNow()
     }
-    private fun fail() { if (!closed) { close(); denied() } }
+    private fun fail(reason: LeaseFailure) { if (!closed) { close(); denied(reason) } }
     fun close() {
         closed = true
         verifiedForeground = false

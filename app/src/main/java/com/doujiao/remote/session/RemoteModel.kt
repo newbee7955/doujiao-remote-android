@@ -225,7 +225,7 @@ class RemoteModel(app: Application) : AndroidViewModel(app) {
             override fun onLeaseRevoked(leaseId: String, sessionId: String) {
                 val live = lease
                 if (generation == epoch && live?.id == leaseId && live.sessionId == sessionId)
-                    disconnectWithReason("电脑已撤销免确认授权")
+                    disconnectWithReason(LeaseFailure.SessionEnded.message(waiting))
             }
 
             override fun onTurn(turn: TurnConfig) {
@@ -300,13 +300,13 @@ class RemoteModel(app: Application) : AndroidViewModel(app) {
                             }
                             reply(result)
                         }
-                    }, { disconnectWithReason("免确认授权已撤销、到期或无法验证，连接已关闭") },
+                    }, { failure -> disconnectWithReason(failure.message(waiting)) },
                     { if (foreground) showVerifiedVideo() })
                 lease = LiveLease(api,auth,ticket.id,sessionId,guard)
                 opened = null // Ownership transfers to dropLease(), including an invalid first check.
                 guard.start(initial, requestedAt)
                 if (!guard.allowsMedia || !trustedRequests.current(attempt)) return@launch
-                status = "已验证授权，正在连接电脑…"
+                status = "本机授权已验证，正在等待电脑应答…"
                 client?.expectPeer(pc.deviceCode, pc.publicKey)
                 session.request(localCode,pc.deviceCode,"",control,sessionId,ticket.id)
             } catch (_: Exception) {

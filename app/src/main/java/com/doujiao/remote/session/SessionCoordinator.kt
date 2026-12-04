@@ -71,7 +71,13 @@ class SessionCoordinator(
                 cancelTimer?.invoke()
                 cancelTimer = null
                 if (payload.get("accepted") != JsonPrimitive(true)) {
-                    end("电脑未批准请求，请核对配对码或联系对方", false)
+                    val message = when (payload.string("reason")) {
+                        "peer-busy" -> "电脑正忙，已有协助请求或会话，请稍后重试"
+                        "trusted-unavailable" -> "电脑暂不能接受免确认连接，请检查电脑是否解锁、共享屏幕和设备授权是否仍可用"
+                        else -> if (request.accountLeaseId != null) "电脑未接受免确认连接，请检查电脑上的设备授权"
+                            else "电脑未批准请求，请核对配对码或联系对方"
+                    }
+                    end(message, false)
                     return
                 }
                 if (request.accountLeaseId != null && (payload.string("accountLeaseId") != request.accountLeaseId ||

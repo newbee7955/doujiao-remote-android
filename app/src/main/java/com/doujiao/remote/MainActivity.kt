@@ -61,6 +61,21 @@ class MainActivity : ComponentActivity() {
         if (!isChangingConfigurations) model.shutdown("已切到后台，连接已关闭")
         super.onStop()
     }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (!isDestroyed) model.focus(hasFocus)
+    }
+
+    override fun onPause() {
+        model.focus(false)
+        super.onPause()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        model.focus(hasWindowFocus())
+    }
 }
 
 @Composable
@@ -150,10 +165,10 @@ private fun ConnectionScreen(model: RemoteModel) {
                         Row(Modifier.fillMaxWidth().selectableGroup().padding(vertical = 8.dp)) {
                             for (mode in listOf(false, true)) {
                                 Row(Modifier.weight(1f).heightIn(min = 52.dp).selectable(
-                                    selected = control == mode, role = Role.RadioButton, enabled = !busy && !mode,
+                                    selected = control == mode, role = Role.RadioButton, enabled = !busy,
                                     onClick = { control = mode; checked = false }
                                 ), verticalAlignment = Alignment.CenterVertically) {
-                                    RadioButton(selected = control == mode, enabled = !busy && !mode, onClick = null)
+                                    RadioButton(selected = control == mode, enabled = !busy, onClick = null)
                                     Text(if (mode) "键鼠控制" else "仅查看", Modifier.padding(start = 8.dp),
                                         fontSize = 15.sp)
                                 }
@@ -175,7 +190,7 @@ private fun ConnectionScreen(model: RemoteModel) {
                         ) { Text(if (busy) "取消请求" else "请求协助", fontSize = 17.sp, fontWeight = FontWeight.Bold) }
                     }
                 }
-                Text("看屏测试版 · 仅支持查看", Modifier.padding(top = 18.dp).align(Alignment.CenterHorizontally),
+                Text("本次权限由电脑使用者确认", Modifier.padding(top = 18.dp).align(Alignment.CenterHorizontally),
                     color = palette.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
             }
         }

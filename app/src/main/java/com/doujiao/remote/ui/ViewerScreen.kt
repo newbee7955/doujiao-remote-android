@@ -3,6 +3,9 @@ package com.doujiao.remote.ui
 import android.app.Activity
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
@@ -23,6 +26,8 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.doujiao.remote.media.RemotePeer
+import com.doujiao.remote.input.MouseMode
+import com.doujiao.remote.input.routeGestures
 import com.doujiao.remote.media.Viewport
 import com.doujiao.remote.session.RemoteModel
 import org.webrtc.SurfaceViewRenderer
@@ -45,11 +50,18 @@ fun ViewerScreen(model: RemoteModel, peer: RemotePeer) {
         Viewport.fit(area.width, area.height, model.frame.first, model.frame.second)
     }
     var viewport by remember(fit) { mutableStateOf(fit) }
+    var mode by remember { mutableStateOf(MouseMode.PAD) }
+    var cursor by remember { mutableStateOf(0.5f to 0.5f) }
+    val sender = model.input?.takeIf { model.allowInput }
     val dark = Color(0xFF122220)
-    Column(Modifier.fillMaxSize().background(dark).safeDrawingPadding().imePadding()) {
+    Column(Modifier.fillMaxSize().background(dark).safeContentPadding().imePadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text(if (model.controlling) "键鼠控制" else "仅查看", color = Color.White)
+                Text(when {
+                    !model.controlling -> "仅查看"
+                    sender == null -> "等待控制就绪"
+                    else -> "键鼠控制"
+                }, color = Color.White)
                 if (model.route.isNotBlank()) Text(model.route, color = Color(0xFFB9EBDD),
                     style = MaterialTheme.typography.labelSmall)
             }
@@ -61,8 +73,10 @@ fun ViewerScreen(model: RemoteModel, peer: RemotePeer) {
         }
         Box(Modifier.weight(1f).fillMaxWidth().background(Color.Black).clipToBounds()
             .onSizeChanged { area = it }
-            .pointerInput(fit) {
-                detectTransformGestures { center, pan, zoom, _ ->
+            .pointerInput(fit, sender, mode) {
+                if (sender != null && mode != MouseMode.PAN) {
+                    routeGestures(sender, mode, { viewport }, { viewport = it }, { cursor }, { cursor = it })
+                } else detectTransformGestures { center, pan, zoom, _ ->
                     viewport = viewport.transform(zoom, center.x, center.y, pan.x, pan.y)
                 }
             }, contentAlignment = Alignment.Center) {
@@ -81,10 +95,17 @@ fun ViewerScreen(model: RemoteModel, peer: RemotePeer) {
                     }
                 }
             )
+            if (sender != null && mode == MouseMode.PAD) Canvas(Modifier.fillMaxSize()) {
+                val pos = Offset(viewport.left + viewport.renderedWidth * cursor.first,
+                    viewport.top + viewport.renderedHeight * cursor.second)
+                drawCircle(Color.Black, 7.dp.toPx(), pos, style = Stroke(4.dp.toPx()))
+                drawCircle(Color.White, 7.dp.toPx(), pos, style = Stroke(2.dp.toPx()))
+            }
             if (!model.ready) Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 CircularProgressIndicator(color = Color(0xFFADF0C8))
                 Text("等待电脑画面…", Modifier.padding(top = 14.dp), color = Color.White)
             }
         }
+        if (sender != null) ControlBar(sender, mode) { mode = it }
     }
 }

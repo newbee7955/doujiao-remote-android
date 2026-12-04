@@ -2,7 +2,9 @@
 
 在手机上查看并操作一台运行豆角远程协助插件的 Windows 电脑。手机只做控制端，每次连接都由电脑使用者确认并选择共享屏幕。
 
-**第二阶段 · 仅查看版 0.3.0**。授权后接收电脑画面。单指平移，双指缩放，点击「复位」恢复全屏适配。点击「断开」或系统返回结束协助。本版本只申请查看权限。
+**第三阶段 · 键鼠控制版 0.4.0**。电脑批准后显示真实授权。仅查看时单指平移、双指缩放，点击「复位」恢复全屏适配。点击「断开」或系统返回结束协助。
+
+控制模式下用触控板移动光标，或切换「点按」直接选择位置。轻点左击，长按松开右击，双击后第二次按住拖动。双指同向滑动滚动，捏合缩放。「平移」仅移动手机本地画面。键盘支持单次发送最多 32 个美式键盘字符，快捷键行可横向滚动。修饰键仅作用于下一次点选的键位。未启用剪贴板、文件或整段中文传输。
 
 [功能清单与操作设计](docs/features.md) · [开发计划与验收标准](docs/superpowers/plans/2026-12-04-android-controller.md)
 
@@ -21,7 +23,7 @@
 .\gradlew.bat :app:testDebugUnitTest :app:assembleDebug
 ```
 
-本地调试包位于 `app/build/outputs/apk/debug/app-debug.apk`。使用 `./scripts/package-stage.ps1 -Stage 2` 验证当前阶段并将包和校验值保存在 `delivery/`。交付包仅供测试，升级时使用相同的本地调试签名。
+本地调试包位于 `app/build/outputs/apk/debug/app-debug.apk`。使用 `./scripts/package-stage.ps1 -Stage 3` 验证当前阶段并将包和校验值保存在 `delivery/`。交付包仅供测试，升级时使用相同的本地调试签名。
 
 原生视频组件采用 [webrtc-sdk/android](https://github.com/webrtc-sdk/android) 的 144.7559.15 版，Maven 构件 SHA-256 为 `fc7c8d027eb33860ccbb7847988f7f942d44a92d1f575348bba6c0250cde4071`。包中保留 ARM64、ARMv7 和 x86_64。仅接收视频，不请求摄像头或麦克风权限。
 

@@ -125,11 +125,7 @@ class RemotePeer(context: Context, turn: TurnConfig?, val listener: Listener) {
         main.postDelayed(timeout, 30_000L)
         try {
             renderer.init(root.eglBaseContext, object : RendererCommon.RendererEvents {
-                override fun onFirstFrameRendered() = post {
-                    if (view !== renderer) return@post
-                    hasFrame = true
-                    checkConnected()
-                }
+                override fun onFirstFrameRendered() = Unit
 
                 override fun onFrameResolutionChanged(width: Int, height: Int, rotation: Int) = post {
                     if (view !== renderer || width <= 0 || height <= 0) return@post
@@ -138,6 +134,14 @@ class RemotePeer(context: Context, turn: TurnConfig?, val listener: Listener) {
                 }
             })
             renderer.setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FIT)
+            // The resolution callback can precede surface creation. Wait for a draw, without copying pixels.
+            renderer.addFrameListener({
+                post {
+                    if (view !== renderer) return@post
+                    hasFrame = true
+                    checkConnected()
+                }
+            }, 0f)
             video?.addSink(renderer)
         } catch (_: RuntimeException) {
             fail("无法显示桌面画面")
@@ -146,8 +150,8 @@ class RemotePeer(context: Context, turn: TurnConfig?, val listener: Listener) {
 
     fun detach(renderer: SurfaceViewRenderer) {
         if (view !== renderer) return
-        view = null
         if (!closed) listener.onDetached()
+        view = null
         hasFrame = false
         video?.removeSink(renderer)
         renderer.release()

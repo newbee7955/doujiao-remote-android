@@ -18,6 +18,7 @@ class InputSender(
     private var focusDeadline = 0L
     private var needsRelease = false
     private val pressedButtons = mutableSetOf<String>()
+    private val pressedKeys = mutableSetOf<String>()
     private var latest: Pair<Float, Float>? = null
     private var cancelTimer: (() -> Unit)? = null
     private var timerGeneration = 0L
@@ -36,7 +37,7 @@ class InputSender(
             addProperty("displayId", id)
             addProperty("seq", ++sequence)
         }
-        return send(message.toString(), motion).also { if (it) needsRelease = true }
+        return send(message.toString(), motion)
     }
 
     private fun JsonObject.position(type: String, x: Float, y: Float) {
@@ -94,6 +95,7 @@ class InputSender(
             if (keyboardHint && !right && !pressed) addProperty("keyboardHint", true)
         }
         if (sent) {
+            needsRelease = true
             if (keyboardHint && !right && !pressed) {
                 focusSeq = sequence
                 focusDeadline = System.nanoTime() + 2_000_000_000L
@@ -147,6 +149,11 @@ class InputSender(
         addProperty("code", code)
         addProperty("pressed", pressed)
         add("modifiers", JsonArray().apply { modifiers.forEach { add(it) } })
+    }.also { sent ->
+        if (sent) {
+            needsRelease = true
+            if (pressed) pressedKeys.add(code) else pressedKeys.remove(code)
+        }
     }
 
     private fun sendChord(code: String, names: Set<String>): Boolean {
@@ -179,14 +186,18 @@ class InputSender(
     fun release() {
         focusSeq = null
         cancelMotion()
-        pressedButtons.clear()
         if (!needsRelease) return
+        val held = pressedButtons.isNotEmpty() || pressedKeys.isNotEmpty()
+        pressedButtons.clear()
+        pressedKeys.clear()
         val released = emit {
             addProperty("kind", "control")
             addProperty("action", "release-input")
         }
         needsRelease = false
-        if (!released && !closed) {
+        // An IME focus transition can close the gate after a complete click or key chord.
+        // Only a missing key/button up leaves the remote desktop in an unsafe state.
+        if (!released && held && !closed) {
             closed = true
             failedRelease()
         }

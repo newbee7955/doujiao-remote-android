@@ -4,7 +4,6 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateCentroidSize
 import androidx.compose.foundation.gestures.calculatePan
-import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.PointerInputScope
 import com.doujiao.remote.media.Viewport
@@ -45,7 +44,7 @@ internal fun moveCursor(at: Pair<Float, Float>, dx: Float, dy: Float, w: Float, 
 
 /** A second finger permanently suppresses clicks until all fingers lift. */
 suspend fun PointerInputScope.routeGestures(
-    sender: InputSender, mode: MouseMode, view: () -> Viewport, update: (Viewport) -> Unit,
+    sender: InputSender?, mode: MouseMode, view: () -> Viewport, update: (Viewport) -> Unit,
     cursor: () -> Pair<Float, Float>, setCursor: (Pair<Float, Float>) -> Unit
 ) {
     val slop = viewConfiguration.touchSlop
@@ -63,17 +62,17 @@ suspend fun PointerInputScope.routeGestures(
             var multi = false
             var moved = false
             var pan = Offset.Zero
-            var growth = 0f
-            var scale = 1f
-            val lock = TwoFingerLock()
+            var anchor = view()
+            var span = 0f
+            var lock = TwoFingerLock()
             val scroll = ScrollRemainder()
             var point = if (mode == MouseMode.PAD || start == null) cursor() else start
             down.consume()
             while (true) {
                 val event = awaitPointerEvent()
                 if (event.changes.any { it.isConsumed }) {
-                    sender.cancelMotion()
-                    if (dragging) sender.release()
+                    sender?.cancelMotion()
+                    if (dragging) sender?.release()
                     dragging = false
                     break
                 }
@@ -81,20 +80,25 @@ suspend fun PointerInputScope.routeGestures(
                 val v = view()
                 val change = event.changes.firstOrNull { it.id == down.id }
                 if (fingers >= 2) {
-                    if (!multi) sender.cancelMotion()
-                    if (dragging) sender.release()
+                    if (!multi) sender?.cancelMotion()
+                    if (dragging) sender?.release()
                     dragging = false
                     multi = true
-                    if (event.changes.count { it.previousPressed && it.pressed } >= 2) {
-                        val step = event.calculatePan()
-                        val zoom = event.calculateZoom()
-                        pan += step
-                        scale *= zoom
-                        growth += event.calculateCentroidSize(false) * (zoom - 1)
-                        val action = lock.decide(pan.x, pan.y, growth, slop)
+                    // A new pair has its own baseline. A third finger must not change the scale.
+                    if (fingers != 2 || event.changes.size != 2 || event.changes.any { !it.previousPressed } || span <= 0f) {
+                        anchor = v
+                        span = if (fingers == 2 && event.changes.size == 2)
+                            (event.changes[0].position - event.changes[1].position).getDistance() / 2 else 0f
+                        pan = Offset.Zero
+                        lock = TwoFingerLock()
+                    } else {
+                        val radius = event.calculateCentroidSize(useCurrent = true)
+                        pan += event.calculatePan()
+                        val growth = radius - span
+                        val action = if (sender == null) TwoFinger.ZOOM else lock.decide(pan.x, pan.y, growth, slop)
                         when (action) {
-                            TwoFinger.ZOOM -> update(v.centerZoom(scale))
-                            TwoFinger.SCROLL -> if (start != null) {
+                            TwoFinger.ZOOM -> update(anchor.centerZoom(radius / span))
+                            TwoFinger.SCROLL -> if (start != null && sender != null) {
                                 // One Windows wheel notch per 60 dp. Ignore small cross-axis jitter.
                                 val dx = if (abs(pan.x) < abs(pan.y) * .25f) 0f else pan.x
                                 val dy = if (abs(pan.y) < abs(pan.x) * .25f) 0f else pan.y
@@ -105,20 +109,19 @@ suspend fun PointerInputScope.routeGestures(
                         }
                         if (action != TwoFinger.NONE) {
                             pan = Offset.Zero
-                            scale = 1f
                         }
                     }
                 } else if (!multi && change != null && (start != null || mode == MouseMode.DIRECT)) {
                     val delta = change.position - change.previousPosition
                     if (!moved && (change.position - down.position).getDistance() > slop) {
                         moved = true
-                        if (second && start != null) {
+                        if (sender != null && second && start != null) {
                             sender.button(point.first, point.second, true)
                             dragging = true
                         }
                     }
                     if (moved && delta != Offset.Zero) {
-                        if (mode == MouseMode.DIRECT && !dragging) {
+                        if (sender == null || (mode == MouseMode.DIRECT && !dragging)) {
                             update(v.pan(delta.x, delta.y))
                         } else {
                             point = if (mode == MouseMode.PAD)
@@ -128,7 +131,7 @@ suspend fun PointerInputScope.routeGestures(
                             sender.move(point.first, point.second)
                         }
                     }
-                    if (!change.pressed) {
+                    if (!change.pressed && sender != null) {
                         if (dragging) sender.button(point.first, point.second, false)
                         else if (!moved && start != null) {
                             val right = change.uptimeMillis - down.uptimeMillis >= viewConfiguration.longPressTimeoutMillis
@@ -148,7 +151,7 @@ suspend fun PointerInputScope.routeGestures(
             }
         }
     } finally {
-        sender.cancelMotion()
-        if (dragging) sender.release()
+        sender?.cancelMotion()
+        if (dragging) sender?.release()
     }
 }

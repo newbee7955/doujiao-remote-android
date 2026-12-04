@@ -7,6 +7,8 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.viewModels
 import com.doujiao.remote.session.RemoteModel
 import com.doujiao.remote.ui.ViewerScreen
+import com.doujiao.remote.ui.RecentComputers
+import kotlinx.coroutines.launch
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -95,6 +97,8 @@ private fun ConnectionScreen(model: RemoteModel) {
     LaunchedEffect(busy) { if (!busy) control = false }
     var checked by remember { mutableStateOf(false) }
     val focus = LocalFocusManager.current
+    val scroll = rememberScrollState()
+    val scope = rememberCoroutineScope()
     val issue = if (checked) validateForm(device, pairing) else null
     LifecycleStartEffect(Unit) {
         onStopOrDispose { pairing = ""; checked = false }
@@ -102,7 +106,7 @@ private fun ConnectionScreen(model: RemoteModel) {
 
     Surface(Modifier.fillMaxSize(), color = palette.background) {
         Column(
-            Modifier.safeDrawingPadding().imePadding().verticalScroll(rememberScrollState())
+            Modifier.safeDrawingPadding().imePadding().verticalScroll(scroll)
                 .padding(horizontal = 22.dp, vertical = 24.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
@@ -120,7 +124,7 @@ private fun ConnectionScreen(model: RemoteModel) {
                     color = palette.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
                 if (!online) {
                     OutlinedTextField(
-                        value = url, onValueChange = { url = it }, enabled = !model.registering,
+                        value = url, onValueChange = { url = it; device = "" }, enabled = !model.registering,
                         modifier = Modifier.fillMaxWidth(), label = { Text("信令地址") },
                         placeholder = { Text("wss://服务器地址/v1/signal") }, singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
@@ -140,6 +144,20 @@ private fun ConnectionScreen(model: RemoteModel) {
                 }
                 if (model.status.isNotEmpty()) {
                     Text(model.status, Modifier.padding(vertical = 10.dp), color = palette.primary)
+                }
+                if (!online && device.isNotBlank()) {
+                    Text("已选择电脑  " + device.chunked(3).joinToString(" "), Modifier.padding(top = 10.dp))
+                }
+                val computers = if (online) model.recent.filter { it.address == model.savedUrl } else model.recent
+                RecentComputers(computers, !busy && !model.registering, model::forget,
+                    if (online) null else model::clearHistory) {
+                    focus.clearFocus()
+                    url = it.address
+                    device = it.device
+                    pairing = ""
+                    checked = false
+                    control = false
+                    scope.launch { scroll.animateScrollTo(0) }
                 }
                 if (!online) return@form
                 Surface(shape = RoundedCornerShape(24.dp)) {

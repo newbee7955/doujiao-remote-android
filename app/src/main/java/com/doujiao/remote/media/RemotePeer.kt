@@ -15,11 +15,9 @@ import org.webrtc.MediaStream
 import org.webrtc.MediaStreamTrack
 import org.webrtc.PeerConnection
 import org.webrtc.PeerConnectionFactory
-import org.webrtc.RendererCommon
 import org.webrtc.RtpTransceiver
 import org.webrtc.SdpObserver
 import org.webrtc.SessionDescription
-import org.webrtc.SurfaceViewRenderer
 import org.webrtc.VideoTrack
 import java.nio.ByteBuffer
 
@@ -44,7 +42,7 @@ class RemotePeer(context: Context, turn: TurnConfig?, val listener: Listener, pr
     private var factory: PeerConnectionFactory? = null
     private var peer: PeerConnection? = null
     private var video: VideoTrack? = null
-    private var view: SurfaceViewRenderer? = null
+    private var view: VideoTexture? = null
     private var reliable: DataChannel? = null
     private var pointer: DataChannel? = null
     private var visible = true
@@ -120,40 +118,33 @@ class RemotePeer(context: Context, turn: TurnConfig?, val listener: Listener, pr
         }
     }
 
-    fun attach(renderer: SurfaceViewRenderer) {
+    internal fun attach(renderer: VideoTexture) {
         if (closed || view === renderer) return
         val root = egl ?: return
         view?.let(::detach)
         view = renderer
         try {
-            renderer.init(root.eglBaseContext, object : RendererCommon.RendererEvents {
-                override fun onFirstFrameRendered() = Unit
-
-                override fun onFrameResolutionChanged(width: Int, height: Int, rotation: Int) = post {
-                    if (view !== renderer || width <= 0 || height <= 0) return@post
-                    if (rotation % 180 == 0) listener.onVideoSize(width, height)
-                    else listener.onVideoSize(height, width)
-                }
-            })
-            renderer.setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FIT)
+            renderer.initialize(root.eglBaseContext) { width, height ->
+                if (view === renderer && !closed) listener.onVideoSize(width, height)
+            }
             if (visible) startRendering(renderer)
         } catch (_: RuntimeException) {
             fail("无法显示桌面画面")
         }
     }
 
-    private fun startRendering(renderer: SurfaceViewRenderer) {
+    private fun startRendering(renderer: VideoTexture) {
         val current = ++renderGeneration
         main.removeCallbacks(timeout)
         main.postDelayed(timeout, 30_000L)
         // Resume input only after an actual draw for this foreground interval.
-        renderer.addFrameListener({
+        renderer.afterDraw {
             post {
                 if (view !== renderer || !visible || renderGeneration != current) return@post
                 hasFrame = true
                 checkConnected()
             }
-        }, 0f)
+        }
         video?.addSink(renderer)
     }
 
@@ -171,7 +162,7 @@ class RemotePeer(context: Context, turn: TurnConfig?, val listener: Listener, pr
         }
     }
 
-    fun detach(renderer: SurfaceViewRenderer) {
+    internal fun detach(renderer: VideoTexture) {
         if (view !== renderer) return
         if (!closed) listener.onDetached()
         view = null

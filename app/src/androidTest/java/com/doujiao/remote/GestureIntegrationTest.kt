@@ -45,6 +45,27 @@ class GestureIntegrationTest {
         rule.waitForIdle()
     }
 
+    @Test fun reversingPinchAtLimitRestoresOriginalCropWithoutJumping() {
+        rule.runOnIdle { viewport = viewport.centerZoom(3f).pan(175f, 0f) }
+        surface.performTouchInput {
+            down(0, center - Offset(80f, 0f))
+            down(1, center + Offset(80f, 0f))
+            for (span in listOf(180f, 300f, 80f)) {
+                updatePointerTo(0, center - Offset(span, 0f))
+                updatePointerTo(1, center + Offset(span, 0f))
+                move()
+            }
+            up(1)
+            moveBy(Offset(80f, 0f))
+            up(0)
+        }
+        rule.runOnIdle {
+            assertEquals(3f, viewport.zoom, .01f)
+            assertEquals(175f, viewport.dx, .01f)
+            assertTrue(sent.isEmpty())
+        }
+    }
+
     @Test fun pinchOnlyChangesLocalScale() {
         surface.performTouchInput {
             down(0, center - Offset(70f, 0f))

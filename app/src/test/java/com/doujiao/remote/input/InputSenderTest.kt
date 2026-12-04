@@ -64,6 +64,25 @@ class InputSenderTest {
         assertEquals(4, sent.size)
     }
 
+    @Test fun committedTextWithoutHeldKeysDoesNotRequireAFatalReleaseOnFocusLoss() {
+        var failed = false
+        var focused = true
+        val sender = InputSender({ focused }, { "42" }, { _, _ -> true }, { _, _ -> {} }, { failed = true })
+        assertTrue(sender.commitText("你好", true))
+        focused = false
+        sender.release()
+        assertFalse(failed)
+        focused = true
+        sender.button(.3f, .5f, true)
+        sender.button(.3f, .5f, false, keyboardHint = true)
+        assertTrue(sender.commitText("选词", true))
+        focused = false
+        sender.release()
+        assertFalse(failed)
+        focused = true
+        assertTrue(sender.commitText("继续", true))
+    }
+
     @Test fun failedReleaseDisablesInputAndEndsSession() {
         var failed = 0
         var sends = 0

@@ -22,6 +22,24 @@ import com.google.gson.JsonObject
 class RemoteModel(app: Application) : AndroidViewModel(app) {
     private val settings = app.getSharedPreferences("endpoint", 0)
     val savedUrl get() = settings.getString("address", "").orEmpty()
+    private val history = RecentConnections(settings.getString("recent", "").orEmpty())
+    internal var recent by mutableStateOf(history.entries)
+        private set
+
+    private fun saveHistory() {
+        recent = history.entries
+        settings.edit { putString("recent", history.encode()) }
+    }
+
+    internal fun forget(item: RecentComputer) {
+        history.remove(item)
+        saveHistory()
+    }
+
+    internal fun clearHistory() {
+        history.clear()
+        saveHistory()
+    }
     var localCode by mutableStateOf("")
         private set
     var status by mutableStateOf("")
@@ -99,7 +117,11 @@ class RemoteModel(app: Application) : AndroidViewModel(app) {
                 if (first && com.doujiao.remote.BuildConfig.DEBUG) {
                     android.util.Log.i("DoujiaoRTC", "readyMs=" + (SystemClock.elapsedRealtime() - started))
                 }
-                first = false
+                if (first) {
+                    history.record(savedUrl, request.peer, System.currentTimeMillis())
+                    saveHistory()
+                    first = false
+                }
                 ready = true
             }
             override fun onDetached() { input?.release(); ready = false }

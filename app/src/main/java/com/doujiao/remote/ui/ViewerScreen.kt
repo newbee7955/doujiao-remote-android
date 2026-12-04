@@ -6,7 +6,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.Canvas
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -15,10 +14,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -30,12 +27,20 @@ import com.doujiao.remote.input.MouseMode
 import com.doujiao.remote.input.routeGestures
 import com.doujiao.remote.media.Viewport
 import com.doujiao.remote.session.RemoteModel
-import org.webrtc.SurfaceViewRenderer
-import kotlin.math.roundToInt
+import com.doujiao.remote.media.VideoTexture
 
 @Composable
 fun ViewerScreen(model: RemoteModel, peer: RemotePeer) {
-    BackHandler { model.disconnect() }
+    var confirmExit by remember(peer) { mutableStateOf(false) }
+    BackHandler {
+        if (model.keyboardOpen) model.keyboard(false) else confirmExit = true
+    }
+    if (confirmExit) AlertDialog(
+        onDismissRequest = { confirmExit = false },
+        title = { Text("断开本次协助？") },
+        confirmButton = { TextButton(onClick = model::disconnect) { Text("确认断开") } },
+        dismissButton = { TextButton(onClick = { confirmExit = false }) { Text("继续协助") } }
+    )
     val root = LocalView.current
     DisposableEffect(root) {
         val window = (root.context as Activity).window
@@ -80,26 +85,14 @@ fun ViewerScreen(model: RemoteModel, peer: RemotePeer) {
         Box(Modifier.weight(1f).fillMaxWidth().background(Color.Black).clipToBounds()
             .onSizeChanged { area = it }
             .pointerInput(fit, sender, mode) {
-                if (sender != null) {
-                    routeGestures(sender, mode, { viewport }, { viewport = it }, { viewport.visible(cursor) }, { cursor = it })
-                } else detectTransformGestures { _, pan, zoom, _ ->
-                    viewport = if (zoom == 1f) viewport.pan(pan.x, pan.y) else viewport.centerZoom(zoom)
-                }
+                routeGestures(sender, if (sender == null) MouseMode.DIRECT else mode,
+                    { viewport }, { viewport = it }, { viewport.visible(cursor) }, { cursor = it })
             }, contentAlignment = Alignment.Center) {
             AndroidView(
-                factory = { context -> SurfaceViewRenderer(context).also(peer::attach) },
+                factory = { context -> VideoTexture(context).also(peer::attach) },
                 onRelease = peer::detach,
-                modifier = Modifier.fillMaxSize().layout { measurable, constraints ->
-                    val width = viewport.renderedWidth.roundToInt()
-                    val height = viewport.renderedHeight.roundToInt()
-                    val measured = if (width > 0 && height > 0) {
-                        measurable.measure(Constraints.fixed(width, height))
-                    } else measurable.measure(constraints)
-                    layout(constraints.maxWidth, constraints.maxHeight) {
-                        if (width > 0 && height > 0) measured.place(viewport.left.roundToInt(), viewport.top.roundToInt())
-                        else measured.place(0, 0)
-                    }
-                }
+                modifier = Modifier.fillMaxSize(),
+                update = { it.viewport = viewport }
             )
             if (sender != null && mode == MouseMode.PAD) Canvas(Modifier.fillMaxSize()) {
                 val visible = viewport.visible(cursor)

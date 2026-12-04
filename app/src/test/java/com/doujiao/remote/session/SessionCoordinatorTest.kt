@@ -39,6 +39,17 @@ class SessionCoordinatorTest {
         }
     }
 
+    @Test fun displayOnlyKnownDesktopDisconnectReasons() {
+        for (reason in listOf("local-override", "input-helper-unavailable", "arbitrary remote text")) {
+            val grant = request()
+            session.receive("session-response", peer, grant)
+            session.receive("disconnect", peer, grant.apply { addProperty("reason", reason) })
+        }
+        assertTrue(ends.first().contains("本地"))
+        assertTrue(ends[1].contains("输入"))
+        assertEquals("电脑已断开连接", ends.last())
+    }
+
     @Test fun backgroundCancelsOnlyPendingRequestsAndHonorsDesktopDisconnect() {
         val pending = request()
         session.onBackground()

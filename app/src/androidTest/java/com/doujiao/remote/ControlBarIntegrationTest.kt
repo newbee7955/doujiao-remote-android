@@ -67,12 +67,17 @@ class ControlBarIntegrationTest {
             assertTrue(transfers.isEmpty())
             ime.commitText("你好🙂", 1)
             ime.finishComposingText()
+            assertEquals(0, android.text.Selection.getSelectionStart(ime.editable))
+            assertEquals(-1, android.view.inputmethod.BaseInputConnection.getComposingSpanStart(requireNotNull(ime.editable)))
+            ime.setComposingText("zhong", 1)
+            ime.commitText("中", 1)
+            ime.finishComposingText()
             ime.setComposingText("测试", 1)
             ime.finishComposingText()
             ime.deleteSurroundingText(1, 0)
             ime.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER))
             ime.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER))
-            assertEquals(listOf("你好🙂", "测试"), transfers)
+            assertEquals(listOf("你好🙂", "中", "测试"), transfers)
             assertEquals(listOf("Backspace", "Enter"), keys)
         }
     }

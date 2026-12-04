@@ -54,7 +54,15 @@ class SessionCoordinator(
         when (type) {
             "answer", "ice-candidate" -> if (!waiting) media(type, payload)
             "error" -> if (payload.string("code") == "PEER_OFFLINE") end("电脑不在线，请检查设备码和信令地址", false)
-            "disconnect" -> end("电脑已断开连接", false)
+            "disconnect" -> end(when (payload.string("reason")) {
+                "local-override" -> "电脑检测到本地鼠标操作，已结束协助"
+                "input-helper-unavailable" -> "电脑端输入助手不可用，已结束协助"
+                "approved-display-changed" -> "电脑共享的屏幕已变化，请重新请求"
+                "screen-capture-failed" -> "电脑端屏幕采集失败"
+                "connection-failed", "ice-restart-failed" -> "电脑端视频连接中断"
+                "emergency-shortcut", "indicator-clicked", "tray-clicked", "user-clicked" -> "电脑使用者已结束协助"
+                else -> "电脑已断开连接"
+            }, false)
             "session-response" -> {
                 if (!waiting) return
                 waiting = false

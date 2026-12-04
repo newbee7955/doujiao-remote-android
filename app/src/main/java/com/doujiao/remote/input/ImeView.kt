@@ -2,6 +2,7 @@ package com.doujiao.remote.input
 
 import android.content.Context
 import android.text.InputType
+import android.text.Selection
 import android.view.KeyEvent
 import android.view.View
 import android.view.inputmethod.BaseInputConnection
@@ -65,7 +66,15 @@ internal class RemoteInputConnection(
 
     fun invalidateInput() {
         active = false
-        editable?.clear()
+        resetDraft()
+    }
+
+    private fun resetDraft() {
+        editable?.let {
+            removeComposingSpans(it)
+            it.clear()
+            Selection.setSelection(it, 0)
+        }
     }
 
     override fun closeConnection() {
@@ -75,7 +84,7 @@ internal class RemoteInputConnection(
 
     private fun commit(value: String): Boolean {
         if (!active) return false
-        editable?.clear()
+        resetDraft()
         if (value.isEmpty()) return true
         return sender.commitText(value, unicode).also { if (!it) failed() }
     }

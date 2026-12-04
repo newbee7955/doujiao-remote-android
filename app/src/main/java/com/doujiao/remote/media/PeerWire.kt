@@ -6,7 +6,6 @@ import org.webrtc.IceCandidate
 import org.webrtc.RTCStats
 import kotlin.math.roundToInt
 
-/** One offer per approved session. The first ICE generation includes both direct and TURN routes. */
 internal sealed class PeerNotice(val displayId: String) {
     class Display(id: String, val imeText: Boolean) : PeerNotice(id)
     class Focus(id: String, val seq: Long, val editable: Boolean) : PeerNotice(id)
@@ -23,21 +22,22 @@ internal object PeerWire {
         it.isJsonPrimitive && it.asJsonPrimitive.isNumber
     }?.asString?.toIntOrNull()
 
-    private fun JsonObject.current() = !has("iceGeneration") || number("iceGeneration") == 0
+    private fun JsonObject.current(attempt: IceAttempt) =
+        if (has("iceGeneration")) number("iceGeneration") == attempt.generation else attempt.generation == 0
 
-    private fun envelope() = JsonObject().apply {
-        addProperty("iceGeneration", 0)
-        addProperty("icePhase", "all")
+    private fun envelope(attempt: IceAttempt) = JsonObject().apply {
+        addProperty("iceGeneration", attempt.generation)
+        addProperty("icePhase", attempt.phase)
     }
 
-    fun offer(sdp: String) = envelope().apply {
+    fun offer(sdp: String, attempt: IceAttempt = IceAttempt(false)) = envelope(attempt).apply {
         add("sdp", JsonObject().apply {
             addProperty("type", "offer")
             addProperty("sdp", sdp)
         })
     }
 
-    fun candidate(ice: IceCandidate?) = envelope().apply {
+    fun candidate(ice: IceCandidate?, attempt: IceAttempt = IceAttempt(false)) = envelope(attempt).apply {
         add("candidate", ice?.let {
             JsonObject().apply {
                 addProperty("candidate", it.sdp)
@@ -47,14 +47,14 @@ internal object PeerWire {
         })
     }
 
-    fun answer(payload: JsonObject): String? {
-        if (!payload.current()) return null
+    fun answer(payload: JsonObject, attempt: IceAttempt = IceAttempt(false)): String? {
+        if (!payload.current(attempt)) return null
         val sdp = payload["sdp"]?.takeIf { it.isJsonObject }?.asJsonObject ?: return null
         return sdp.text("sdp")?.takeIf { sdp.text("type") == "answer" && it.isNotBlank() }
     }
 
-    fun readCandidate(payload: JsonObject): IceCandidate? {
-        if (!payload.current()) return null
+    fun readCandidate(payload: JsonObject, attempt: IceAttempt = IceAttempt(false)): IceCandidate? {
+        if (!payload.current(attempt)) return null
         // The null end marker has no candidate to pass to libwebrtc's Android API.
         val ice = payload["candidate"]?.takeIf { it.isJsonObject }?.asJsonObject ?: return null
         val line = ice.text("candidate")?.takeIf { it.startsWith("candidate:") } ?: return null
@@ -105,7 +105,7 @@ internal object PeerWire {
         val remote = type("remoteCandidateId") ?: return null
         return when {
             local == "relay" || remote == "relay" -> "TURN 中继"
-            else -> "点对点直连"
+            else -> "P2P 直连"
         }
     }
 }

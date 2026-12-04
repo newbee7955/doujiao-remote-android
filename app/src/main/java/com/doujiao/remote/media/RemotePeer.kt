@@ -54,7 +54,11 @@ class RemotePeer(context: Context, turn: TurnConfig?, val listener: Listener, pr
     private var hasFrame = false
     private var displayId: String? = null
     private var route: String? = null
-    private val remoteIce = RemoteIce { peer?.addIceCandidate(it) }
+    private val attempt = IceAttempt(com.doujiao.remote.BuildConfig.RELAY_TEST_ONLY)
+    private var remoteIce = RemoteIce { peer?.addIceCandidate(it) }
+    private var answerApplied = false
+    private var connectedOnce = false
+    private val directTimeout = Runnable { tryFallback() }
     private val timeout = Runnable { fail("未能在 30 秒内接收到桌面画面和控制通道，请重新请求") }
 
     fun start() {
@@ -66,7 +70,7 @@ class RemotePeer(context: Context, turn: TurnConfig?, val listener: Listener, pr
                 .setVideoEncoderFactory(DefaultVideoEncoderFactory(root.eglBaseContext, true, true))
                 .setVideoDecoderFactory(DefaultVideoDecoderFactory(root.eglBaseContext))
                 .createPeerConnectionFactory().also { factory = it }
-            val pc = checkNotNull(rtc.createPeerConnection(iceConfiguration(turnConfig), observer))
+            val pc = checkNotNull(rtc.createPeerConnection(attempt.configuration(turnConfig), observer))
             peer = pc
             val type = MediaStreamTrack.MediaType.MEDIA_TYPE_VIDEO
             val transceiver = pc.addTransceiver(
@@ -81,17 +85,45 @@ class RemotePeer(context: Context, turn: TurnConfig?, val listener: Listener, pr
                 maxRetransmits = 0
             })
             main.postDelayed(timeout, 30_000L)
-            pc.createOffer(Sdp(created = { offer ->
-                pc.setLocalDescription(Sdp(applied = {
-                    offered = true
-                    listener.onLocalSignal("offer", PeerWire.offer(pc.localDescription.description))
-                }), offer)
-            }), MediaConstraints())
+            offer(pc)
         } catch (_: RuntimeException) {
             fail("无法建立视频连接，请检查设备和中继配置")
         } catch (_: LinkageError) {
             fail("此设备无法加载视频组件")
         }
+    }
+
+    private fun offer(pc: PeerConnection) {
+        val generation = attempt.generation
+        pc.createOffer(Sdp(created = { offer ->
+            pc.setLocalDescription(Sdp(applied = {
+                if (generation == attempt.generation) {
+                    offered = true
+                    listener.onLocalSignal("offer", PeerWire.offer(pc.localDescription.description, attempt))
+                }
+            }), offer)
+        }), MediaConstraints())
+    }
+
+    private fun tryFallback(): Boolean {
+        val pc = peer ?: return false
+        if (closed || connectedOnce || !answerApplied || pc.iceConnectionState() in listOf(
+                PeerConnection.IceConnectionState.CONNECTED, PeerConnection.IceConnectionState.COMPLETED
+            ) || !attempt.fallback(turnConfig)) return false
+        main.removeCallbacks(directTimeout)
+        offered = false
+        answering = false
+        answerApplied = false
+        remoteIce = RemoteIce { peer?.addIceCandidate(it) }
+        listener.onRoute("直连未通，尝试中继")
+        try {
+            check(pc.setConfiguration(attempt.configuration(turnConfig)))
+            pc.restartIce()
+            offer(pc)
+        } catch (_: RuntimeException) {
+            fail("无法启用备用中继，请重新请求")
+        }
+        return true
     }
 
     /** The coordinator has already authenticated the peer and matched the live session ID. */
@@ -100,12 +132,19 @@ class RemotePeer(context: Context, turn: TurnConfig?, val listener: Listener, pr
         when (type) {
             "answer" -> {
                 if (!offered || answering) return
-                val sdp = PeerWire.answer(payload) ?: return
+                val sdp = PeerWire.answer(payload, attempt) ?: return
                 answering = true
-                pc.setRemoteDescription(Sdp(applied = remoteIce::descriptionSet),
+                pc.setRemoteDescription(Sdp(applied = {
+                    answerApplied = true
+                    remoteIce.descriptionSet()
+                    if (!connectedOnce && attempt.phase == "direct") {
+                        // Desktop capture/consent time must not consume the direct connectivity window.
+                        main.postDelayed(directTimeout, 3_000L)
+                    }
+                }),
                     SessionDescription(SessionDescription.Type.ANSWER, sdp))
             }
-            "ice-candidate" -> PeerWire.readCandidate(payload)?.let(remoteIce::add)
+            "ice-candidate" -> PeerWire.readCandidate(payload, attempt)?.let(remoteIce::add)
         }
     }
 
@@ -113,7 +152,7 @@ class RemotePeer(context: Context, turn: TurnConfig?, val listener: Listener, pr
         if (closed) return
         turnConfig = turn
         val pc = peer ?: return
-        if (!runCatching { pc.setConfiguration(iceConfiguration(turn)) }.getOrDefault(false)) {
+        if (!runCatching { pc.setConfiguration(attempt.configuration(turn)) }.getOrDefault(false)) {
             fail("中继配置更新失败，请重新请求")
         }
     }
@@ -225,23 +264,27 @@ class RemotePeer(context: Context, turn: TurnConfig?, val listener: Listener, pr
 
     private val observer = object : PeerConnection.Observer {
         override fun onIceCandidate(ice: IceCandidate) = post {
-            listener.onLocalSignal("ice-candidate", PeerWire.candidate(ice))
+            listener.onLocalSignal("ice-candidate", PeerWire.candidate(ice, attempt))
         }
 
         override fun onIceGatheringChange(state: PeerConnection.IceGatheringState) {
             if (state == PeerConnection.IceGatheringState.COMPLETE) post {
-                listener.onLocalSignal("ice-candidate", PeerWire.candidate(null))
+                listener.onLocalSignal("ice-candidate", PeerWire.candidate(null, attempt))
             }
         }
 
         override fun onConnectionChange(state: PeerConnection.PeerConnectionState) = post {
             when (state) {
                 PeerConnection.PeerConnectionState.CONNECTED -> {
+                    connectedOnce = true
+                    main.removeCallbacks(directTimeout)
                     main.removeCallbacks(pollStats)
                     pollStats.run()
                 }
                 PeerConnection.PeerConnectionState.DISCONNECTED,
-                PeerConnection.PeerConnectionState.FAILED,
+                PeerConnection.PeerConnectionState.FAILED -> {
+                    if (connectedOnce || (answerApplied && !tryFallback())) fail("视频连接已断开，请重新请求")
+                }
                 PeerConnection.PeerConnectionState.CLOSED -> fail("视频连接已断开，请重新请求")
                 else -> Unit
             }
@@ -305,6 +348,7 @@ class RemotePeer(context: Context, turn: TurnConfig?, val listener: Listener, pr
     fun close() {
         if (closed) return
         closed = true
+        main.removeCallbacks(directTimeout)
         main.removeCallbacks(timeout)
         main.removeCallbacks(pollStats)
         view?.let(::detach)
@@ -336,7 +380,28 @@ class RemotePeer(context: Context, turn: TurnConfig?, val listener: Listener, pr
     }
 }
 
-internal fun iceConfiguration(turn: TurnConfig?, relayOnly: Boolean = com.doujiao.remote.BuildConfig.RELAY_TEST_ONLY): PeerConnection.RTCConfiguration {
+/** One direct attempt and at most one restart on the same approved peer and channels. */
+internal class IceAttempt(private val relayOnly: Boolean) {
+    var generation = 0
+        private set
+    val phase get() = when {
+        relayOnly -> "all"
+        generation == 0 -> "direct"
+        else -> "relay-fallback"
+    }
+
+    fun configuration(turn: TurnConfig?) = iceConfiguration(turn, relayOnly, phase != "direct")
+
+    fun fallback(turn: TurnConfig?): Boolean {
+        if (phase != "direct" || turn?.urls?.none {
+                it.trim().startsWith("turn:", true) || it.trim().startsWith("turns:", true)
+            } != false) return false
+        generation++
+        return true
+    }
+}
+
+internal fun iceConfiguration(turn: TurnConfig?, relayOnly: Boolean = false, includeTurn: Boolean = true): PeerConnection.RTCConfiguration {
     val servers = mutableListOf<PeerConnection.IceServer>()
     if (turn != null) {
         val urls = turn.urls.map { it.trim().lowercase() }.distinct()
@@ -349,7 +414,7 @@ internal fun iceConfiguration(turn: TurnConfig?, relayOnly: Boolean = com.doujia
             }
         }
         if (stun.isNotEmpty()) servers.add(PeerConnection.IceServer.builder(stun.toList()).createIceServer())
-        if (relay.isNotEmpty()) servers.add(PeerConnection.IceServer.builder(relay)
+        if (includeTurn && relay.isNotEmpty()) servers.add(PeerConnection.IceServer.builder(relay)
             .setUsername(turn.username).setPassword(turn.credential).createIceServer())
     }
     return PeerConnection.RTCConfiguration(servers).apply {

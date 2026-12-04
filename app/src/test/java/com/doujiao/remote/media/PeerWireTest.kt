@@ -24,13 +24,33 @@ class PeerWireTest {
     }
     private fun json(raw: String) = JsonParser.parseString(raw).asJsonObject
 
+    @Test fun directFirstThenExactlyOneGenerationWithTurn() {
+        val turn = TurnConfig(listOf("turn:example.net:3478?transport=udp"), "demo", "fake")
+        val attempt = IceAttempt(relayOnly = false)
+        assertEquals(listOf("stun:example.net:3478"), attempt.configuration(turn).iceServers.flatMap { it.urls })
+        assertEquals("direct", attempt.phase)
+        val old = PeerWire.candidate(IceCandidate("0", 0, "candidate:1"), attempt)
+        assertTrue(attempt.fallback(turn))
+        assertFalse(attempt.fallback(turn))
+        assertEquals(1, attempt.generation)
+        assertTrue(attempt.configuration(turn).iceServers.any { it.urls.any { url -> url.startsWith("turn:") } })
+        assertNull(PeerWire.readCandidate(old, attempt))
+        assertNull(PeerWire.answer(json("""{"iceGeneration":0,"sdp":{"type":"answer","sdp":"late"}}"""), attempt))
+        val offer = PeerWire.offer("sdp", attempt)
+        assertEquals("relay-fallback", offer["icePhase"].asString)
+        assertEquals(1, offer["iceGeneration"].asInt)
+        assertEquals("v=0", PeerWire.answer(json("""{"iceGeneration":1,"sdp":{"type":"answer","sdp":"v=0"}}"""), attempt))
+        assertFalse(IceAttempt(false).fallback(null))
+        assertFalse(IceAttempt(true).fallback(turn))
+    }
+
     @Test fun desktopOfferAndTrickleEnvelopes() {
         val offer = PeerWire.offer("v=0\r\n")
-        assertEquals(json("""{"iceGeneration":0,"icePhase":"all","sdp":{"type":"offer","sdp":"v=0\r\n"}}"""), offer)
+        assertEquals(json("""{"iceGeneration":0,"icePhase":"direct","sdp":{"type":"offer","sdp":"v=0\r\n"}}"""), offer)
         val ice = IceCandidate("0", 0, "candidate:1 1 UDP 1 192.0.2.1 12345 typ host")
         assertEquals(ice, PeerWire.readCandidate(PeerWire.candidate(ice)))
         val end = PeerWire.candidate(null)
-        assertEquals(json("""{"iceGeneration":0,"icePhase":"all","candidate":null}"""), end)
+        assertEquals(json("""{"iceGeneration":0,"icePhase":"direct","candidate":null}"""), end)
         assertNull(PeerWire.readCandidate(end))
     }
 
@@ -96,9 +116,9 @@ class PeerWireTest {
         assertEquals("TURN 中继", PeerWire.route(reports))
         assertEquals("TURN 中继 · 23 ms · 30 fps", PeerWire.summary(reports))
         reports["r"] = stat("r", "remote-candidate", "candidateType" to "host")
-        assertEquals("点对点直连", PeerWire.route(reports))
+        assertEquals("P2P 直连", PeerWire.route(reports))
         reports["l"] = stat("l", "local-candidate", "candidateType" to "srflx")
-        assertEquals("点对点直连", PeerWire.route(reports))
+        assertEquals("P2P 直连", PeerWire.route(reports))
         reports.remove("t")
         assertNull(PeerWire.route(reports))
         assertNull(PeerWire.summary(reports))

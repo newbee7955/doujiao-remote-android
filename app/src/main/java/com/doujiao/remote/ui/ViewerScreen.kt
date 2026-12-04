@@ -88,12 +88,14 @@ fun ViewerScreen(model: RemoteModel, peer: RemotePeer) {
                 routeGestures(sender, if (sender == null) MouseMode.DIRECT else mode,
                     { viewport }, { viewport = it }, { viewport.visible(cursor) }, { cursor = it })
             }, contentAlignment = Alignment.Center) {
-            AndroidView(
-                factory = { context -> VideoTexture(context).also(peer::attach) },
-                onRelease = peer::detach,
-                modifier = Modifier.fillMaxSize(),
-                update = { it.viewport = viewport }
-            )
+            ValidatedVideo(model.videoAllowed, model.videoGeneration, model.ready) {
+                AndroidView(
+                    factory = { context -> VideoTexture(context).also(peer::attach) },
+                    onRelease = peer::detach,
+                    modifier = Modifier.fillMaxSize(),
+                    update = { it.viewport = viewport }
+                )
+            }
             if (sender != null && mode == MouseMode.PAD) Canvas(Modifier.fillMaxSize()) {
                 val visible = viewport.visible(cursor)
                 val pos = Offset(viewport.left + viewport.renderedWidth * visible.first,
@@ -108,4 +110,11 @@ fun ViewerScreen(model: RemoteModel, peer: RemotePeer) {
         }
         if (sender != null) ControlBar(sender, mode, model.unicodeInput, model.keyboardOpen, model::keyboard) { mode = it }
     }
+}
+
+/** Remove the old native view while paused. A fresh surface stays covered until its first new frame. */
+@Composable
+internal fun ValidatedVideo(allowed: Boolean, generation: Int, ready: Boolean, render: @Composable () -> Unit) {
+    if (allowed) key(generation) { render() }
+    if (!allowed || !ready) Box(Modifier.fillMaxSize().background(Color.Black))
 }

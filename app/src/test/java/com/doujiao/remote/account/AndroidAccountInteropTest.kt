@@ -13,7 +13,7 @@ import org.junit.Assert.*
 import org.junit.Assume.assumeTrue
 import org.junit.Test
 
-/** Run via the desktop repository's scripts/test-account-interop.mjs, never against production. */
+/** Run via the desktop repository's services/remote-assist-signal/tests/android-interop.test.mjs, never against production. */
 class AndroidAccountInteropTest {
     @Test fun windowsAndAndroidShareOnlyTheApprovedLease() {
         val port = System.getenv("DOUJIAO_INTEROP_PORT")?.toIntOrNull()

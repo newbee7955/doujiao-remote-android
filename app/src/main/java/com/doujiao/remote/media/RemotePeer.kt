@@ -195,7 +195,12 @@ class RemotePeer(context: Context, turn: TurnConfig?, val listener: Listener, pr
             main.removeCallbacks(timeout)
             listener.onDetached()
             hasFrame = false
-            view?.let { video?.removeSink(it) }
+            // Recomposition can be delayed while the Activity pauses. Hide the native buffer now.
+            view?.let { renderer ->
+                renderer.retireFrame()
+                video?.removeSink(renderer)
+                detach(renderer)
+            }
         } else {
             view?.let(::startRendering)
         }
@@ -203,6 +208,7 @@ class RemotePeer(context: Context, turn: TurnConfig?, val listener: Listener, pr
 
     internal fun detach(renderer: VideoTexture) {
         if (view !== renderer) return
+        renderer.retireFrame()
         if (!closed) listener.onDetached()
         view = null
         hasFrame = false

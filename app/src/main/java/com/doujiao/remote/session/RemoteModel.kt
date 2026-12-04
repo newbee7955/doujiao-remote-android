@@ -57,10 +57,14 @@ class RemoteModel(app: Application) : AndroidViewModel(app) {
     private val handler = Handler(Looper.getMainLooper())
     private var client: SignalClient? = null
     private var generation = 0
-    private var leaseAttempt = 0
+    private val trustedRequests = TrustedRequestLifecycle()
     private class LiveLease(val api: AccountApi, val token: String, val id: String, val sessionId: String, val guard: LeaseGuard)
     private var lease: LiveLease? = null
-    private var foreground = true
+    private val foreground get() = trustedRequests.foreground
+    var videoAllowed by mutableStateOf(false)
+        private set
+    var videoGeneration by mutableStateOf(0)
+        private set
     private var turn: TurnConfig? = null
     var unicodeInput by mutableStateOf(false)
         private set
@@ -168,6 +172,7 @@ class RemoteModel(app: Application) : AndroidViewModel(app) {
         if (control) cancelDisplayTimeout = schedule(30_000) {
             if (session.active === request && display == null) session.end("未收到共享屏幕编号，请重新请求")
         }
+        next.setVisible(videoAllowed)
         next.start()
     }
 
@@ -263,7 +268,7 @@ class RemoteModel(app: Application) : AndroidViewModel(app) {
             !pc.availableComputer || pc.deviceCode == normalizeDeviceCode(localCode)) return
         val permission = if (control) "control" else "view"
         val myCode = localCode
-        val attempt = ++leaseAttempt
+        val attempt = trustedRequests.begin() ?: return
         val sessionId = "s_" + java.util.UUID.randomUUID()
         val vault = AccountVault(getApplication())
         waiting = true
@@ -276,13 +281,14 @@ class RemoteModel(app: Application) : AndroidViewModel(app) {
                     check(phone.code == myCode && vault.read(api.origin) == auth)
                     check(grant.allows(phone.publicKey, pc.publicKey, permission))
                 }
-                if (attempt != leaseAttempt) return@launch
+                if (!trustedRequests.current(attempt)) return@launch
                 val ticket = withContext(Dispatchers.IO) { api.openLease(auth,grant.id,sessionId,permission) }
                 opened = ticket
-                if (attempt != leaseAttempt) return@launch
+                if (!trustedRequests.current(attempt)) return@launch
                 check(ticket.id.isNotBlank() && ticket.expiresAt > System.currentTimeMillis())
+                val requestedAt = SystemClock.elapsedRealtime()
                 val initial = withContext(Dispatchers.IO) { api.checkLease(auth,ticket.id,sessionId) }
-                if (attempt != leaseAttempt || !foreground) return@launch
+                if (!trustedRequests.current(attempt)) return@launch
                 val guard = LeaseGuard(grant, sessionId, permission, System::currentTimeMillis, SystemClock::elapsedRealtime,
                     ::schedule, { reply ->
                         viewModelScope.launch {
@@ -295,56 +301,61 @@ class RemoteModel(app: Application) : AndroidViewModel(app) {
                             reply(result)
                         }
                     }, { disconnectWithReason("免确认授权已撤销、到期或无法验证，连接已关闭") },
-                    { if (foreground) peer?.setVisible(true) })
+                    { if (foreground) showVerifiedVideo() })
                 lease = LiveLease(api,auth,ticket.id,sessionId,guard)
                 opened = null // Ownership transfers to dropLease(), including an invalid first check.
-                guard.start(initial)
-                if (!guard.allowsMedia || attempt != leaseAttempt) return@launch
+                guard.start(initial, requestedAt)
+                if (!guard.allowsMedia || !trustedRequests.current(attempt)) return@launch
                 status = "已验证授权，正在连接电脑…"
                 client?.expectPeer(pc.deviceCode, pc.publicKey)
                 session.request(localCode,pc.deviceCode,"",control,sessionId,ticket.id)
             } catch (_: Exception) {
-                if (attempt == leaseAttempt) disconnectWithReason("免确认连接未获授权，请重新验证手机并检查电脑授权和网络")
-            } finally { opened?.let { releaseRemoteLease(api,auth,it.id) } }
+                if (trustedRequests.current(attempt)) disconnectWithReason("免确认连接未获授权，请重新验证手机并检查电脑授权和网络")
+            } finally {
+                trustedRequests.finish(attempt)
+                opened?.let { releaseRemoteLease(api,auth,it.id) }
+            }
         }
     }
 
     private fun disconnectWithReason(reason: String) {
-        ++leaseAttempt
+        trustedRequests.invalidate()
         if (session.active != null) session.end(reason) else {
             dropLease(); waiting = false; status = reason
         }
     }
     fun disconnect() = disconnectWithReason("本次协助已结束")
 
+    private fun showVerifiedVideo() {
+        videoAllowed = true
+        peer?.setVisible(true)
+    }
+
     fun pauseTrustedVisibility() {
-        val guard = lease?.guard ?: return
+        // Invalidate on onPause itself, including the async interval before a guard has been created.
+        val pending = trustedRequests.pause()
         focus(false)
-        guard.background()
-        foreground = false
+        lease?.guard?.background()
+        if (videoAllowed) ++videoGeneration
+        videoAllowed = false
         peer?.setVisible(false)
+        if (pending || waiting && lease != null) disconnectWithReason("页面已暂停，免确认连接请求已取消")
     }
 
     fun onForeground() {
-        foreground = true
+        trustedRequests.resume()
         val guard = lease?.guard
-        if (guard == null) peer?.setVisible(true)
-        else guard.foreground()
+        if (guard == null) showVerifiedVideo() else guard.foreground()
     }
 
     fun onBackground() {
-        foreground = false
-        focus(false)
-        lease?.guard?.background()
-        if (waiting && session.active == null) disconnectWithReason("已切到后台，连接请求已取消")
+        pauseTrustedVisibility()
         session.onBackground()
-        peer?.setVisible(false)
     }
-
     fun shutdown(reason: String = "信令已断开", notifyPeer: Boolean = true) {
         if (client == null) return
         ++generation
-        ++leaseAttempt
+        trustedRequests.invalidate()
         session.end(reason, notifyPeer)
         dropLease()
         waiting = false

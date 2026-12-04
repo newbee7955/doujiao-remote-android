@@ -40,14 +40,15 @@ internal class LeaseGuard(
     private var cancelExpiry: (() -> Unit)? = null
     private var cancelPoll: (() -> Unit)? = null
     val allowsMedia get() = !closed && foreground && verifiedForeground && elapsed() < expiry
-    fun start(status: LeaseStatus) = accept(status)
-    private fun accept(status: LeaseStatus?) {
+    fun start(status: LeaseStatus, requestedAt: Long = elapsed()) = accept(status, requestedAt)
+    private fun accept(status: LeaseStatus?, requestedAt: Long) {
         if (closed) return
         val now = elapsed()
         if (expiry != 0L && now >= expiry || status == null || status.grantId != grant.id ||
             status.sessionId != session || status.controllerKey != grant.controllerKey || status.targetKey != grant.targetKey ||
             status.permission != requested || !grant.allows(status.controllerKey,status.targetKey,requested)) return fail()
-        val ttl = (status.expiresAt - wall()).coerceAtMost(25_000L)
+        // A delayed response may already be stale. Charge transit time to the monotonic budget.
+        val ttl = minOf(status.expiresAt - wall(), 25_000L - (now - requestedAt))
         if (ttl <= 0) return fail()
         expiry = now + ttl
         cancelExpiry?.invoke()
@@ -61,7 +62,8 @@ internal class LeaseGuard(
         if (elapsed() >= expiry) return fail()
         cancelPoll?.invoke(); cancelPoll = null
         val current = ++version
-        check { status -> if (!closed && version == current) accept(status) }
+        val requestedAt = elapsed()
+        check { status -> if (!closed && version == current) accept(status, requestedAt) }
     }
     fun background() { foreground = false; verifiedForeground = false }
     fun foreground() {

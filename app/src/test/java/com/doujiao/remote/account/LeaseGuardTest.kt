@@ -38,6 +38,19 @@ class LeaseGuardTest {
         assertFalse(guard.allowsMedia)
         assertEquals(1, closed)
     }
+    @Test fun aDelayedReplyCannotAddItsTransitTimeToTheLocalAllowance() {
+        val guard = guard()
+        guard.start(status())
+        advance(7_000) // Periodic verification starts here.
+        val reply = status()
+        advance(14_000) // Response is delayed; the wall clock also moved backwards.
+        wall -= 600_000
+        callbacks.first()(reply)
+        advance(12_000)
+        assertFalse(guard.allowsMedia)
+        assertEquals(1,closed)
+    }
+
     @Test fun backgroundSessionStaysAliveButResumeRequiresFreshValidation() {
         val guard = guard()
         guard.start(status())

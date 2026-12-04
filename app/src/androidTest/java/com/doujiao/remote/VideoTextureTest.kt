@@ -9,6 +9,15 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class VideoTextureTest {
+    @Test fun retiringTextureImmediatelyHidesAnyPreviouslyDrawnNativeBuffer() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                val video = VideoTexture(activity)
+                video.retireFrame()
+                assertEquals(0f, video.alpha, 0f)
+            }
+        }
+    }
     @Test fun textureAndTouchCoordinatesShareOneTransformWithoutResizing() {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             scenario.onActivity { activity ->

@@ -87,6 +87,9 @@ internal class VideoTexture(context: Context) : TextureView(context), VideoSink,
         return false
     }
 
+    // Never unhide a retired texture. A fresh authorized interval creates a fresh EGL surface.
+    fun retireFrame() { alpha = 0f }
+
     fun release() {
         active = false
         notifySize = null

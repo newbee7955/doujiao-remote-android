@@ -6,6 +6,21 @@ import org.webrtc.IceCandidate
 import org.webrtc.RTCStats
 import kotlin.math.roundToInt
 
+enum class VideoProfile(val id: String, val label: String) {
+    Native("native", "原画"),
+    P1080("1080p", "1080p"),
+    P720("720p", "720p"),
+    P540("540p", "540p");
+
+    companion object {
+        val ALLOWED_FPS = listOf(15, 30, 60)
+        fun fromId(id: String?): VideoProfile = entries.firstOrNull { it.id == id } ?: P1080
+        fun normalizeFps(fps: Int): Int = fps.takeIf { it in ALLOWED_FPS } ?: 60
+    }
+}
+
+internal data class ProfileAck(val requestId: Int, val profileId: String, val targetFps: Int, val status: String)
+
 internal sealed class PeerNotice(val displayId: String) {
     class Display(id: String, val imeText: Boolean) : PeerNotice(id)
     class Focus(id: String, val seq: Long, val editable: Boolean) : PeerNotice(id)
@@ -66,6 +81,24 @@ internal object PeerWire {
         payload.current(attempt) && payload["candidate"]?.isJsonNull == true
 
     fun display(json: String) = (notice(json) as? PeerNotice.Display)?.displayId
+
+    fun setProfile(requestId: Int, profile: VideoProfile, targetFps: Int): String = JsonObject().apply {
+        addProperty("kind", "control")
+        addProperty("action", "set-profile")
+        addProperty("requestId", requestId)
+        addProperty("profileId", profile.id)
+        addProperty("targetFps", VideoProfile.normalizeFps(targetFps))
+    }.toString()
+
+    fun profileResult(json: String): ProfileAck? {
+        val msg = runCatching { JsonParser.parseString(json).asJsonObject }.getOrNull() ?: return null
+        if (msg.text("kind") != "control" || msg.text("action") != "profile-result") return null
+        val reqId = msg.number("requestId")?.takeIf { it > 0 } ?: return null
+        val profileId = msg.text("profileId")?.takeIf { id -> VideoProfile.entries.any { it.id == id } } ?: return null
+        val fps = msg.number("targetFps")?.takeIf { it in VideoProfile.ALLOWED_FPS } ?: return null
+        val status = msg.text("status")?.takeIf { it in setOf("applied", "failed", "timeout") } ?: return null
+        return ProfileAck(reqId, profileId, fps, status)
+    }
 
     fun notice(json: String): PeerNotice? {
         val msg = runCatching { JsonParser.parseString(json).asJsonObject }.getOrNull() ?: return null

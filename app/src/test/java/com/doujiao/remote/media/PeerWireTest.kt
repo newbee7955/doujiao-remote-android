@@ -134,4 +134,31 @@ class PeerWireTest {
         assertEquals(org.webrtc.PeerConnection.IceTransportsType.ALL,
             iceConfiguration(null, false).iceTransportsType)
     }
+
+    @Test fun videoProfileControlRoundTripAndValidation() {
+        assertEquals(VideoProfile.P1080, VideoProfile.fromId(null))
+        assertEquals(VideoProfile.P1080, VideoProfile.fromId("unknown"))
+        assertEquals(VideoProfile.Native, VideoProfile.fromId("native"))
+        assertEquals(VideoProfile.P720, VideoProfile.fromId("720p"))
+        assertEquals(VideoProfile.P540, VideoProfile.fromId("540p"))
+        assertEquals(60, VideoProfile.normalizeFps(120))
+        assertEquals(30, VideoProfile.normalizeFps(30))
+        assertEquals(15, VideoProfile.normalizeFps(15))
+
+        val req = json(PeerWire.setProfile(7, VideoProfile.P720, 30))
+        assertEquals("control", req["kind"].asString)
+        assertEquals("set-profile", req["action"].asString)
+        assertEquals(7, req["requestId"].asInt)
+        assertEquals("720p", req["profileId"].asString)
+        assertEquals(30, req["targetFps"].asInt)
+
+        val ack = PeerWire.profileResult(
+            """{"kind":"control","action":"profile-result","requestId":7,"profileId":"720p","targetFps":30,"status":"applied"}"""
+        )
+        assertEquals(ProfileAck(7, "720p", 30, "applied"), ack)
+        assertNull(PeerWire.profileResult("""{"kind":"control","action":"profile-result","requestId":0,"profileId":"720p","targetFps":30,"status":"applied"}"""))
+        assertNull(PeerWire.profileResult("""{"kind":"control","action":"profile-result","requestId":7,"profileId":"4k","targetFps":30,"status":"applied"}"""))
+        assertNull(PeerWire.profileResult("""{"kind":"control","action":"profile-result","requestId":7,"profileId":"720p","targetFps":24,"status":"applied"}"""))
+        assertNull(PeerWire.profileResult("""{"kind":"control","action":"profile-result","requestId":7,"profileId":"720p","targetFps":30,"status":"unknown"}"""))
+    }
 }

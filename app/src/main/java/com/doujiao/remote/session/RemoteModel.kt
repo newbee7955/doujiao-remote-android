@@ -17,6 +17,7 @@ import kotlinx.coroutines.withContext
 import androidx.lifecycle.AndroidViewModel
 import com.doujiao.remote.normalizeDeviceCode
 import com.doujiao.remote.media.RemotePeer
+import com.doujiao.remote.media.VideoProfile
 import com.doujiao.remote.input.InputSender
 import com.doujiao.remote.input.inputEnabled
 import com.doujiao.remote.signal.SignalClient
@@ -66,6 +67,28 @@ class RemoteModel(app: Application) : AndroidViewModel(app) {
     var videoGeneration by mutableStateOf(0)
         private set
     private var turn: TurnConfig? = null
+    var videoProfile by mutableStateOf(VideoProfile.fromId(settings.getString("video_profile", VideoProfile.P1080.id)))
+        private set
+    var videoFps by mutableStateOf(VideoProfile.normalizeFps(settings.getInt("video_fps", 60)))
+        private set
+    var profileSwitching by mutableStateOf(false)
+        private set
+
+    fun setVideoQuality(profile: VideoProfile, fps: Int) {
+        val cleanFps = VideoProfile.normalizeFps(fps)
+        videoProfile = profile
+        videoFps = cleanFps
+        settings.edit {
+            putString("video_profile", profile.id)
+            putInt("video_fps", cleanFps)
+        }
+        val activePeer = peer
+        if (activePeer != null) {
+            profileSwitching = true
+            activePeer.setVideoProfile(profile, cleanFps)
+        }
+    }
+
     var unicodeInput by mutableStateOf(false)
         private set
     var keyboardOpen by mutableStateOf(false)
@@ -155,11 +178,20 @@ class RemoteModel(app: Application) : AndroidViewModel(app) {
             override fun onKeyboardFocus(seq: Long, editable: Boolean) {
                 if (session.active === request && allowInput && input?.acceptFocusHint(seq) == true) keyboard(editable)
             }
+            override fun onProfileResult(profile: VideoProfile, fps: Int, status: String) {
+                if (session.active === request) {
+                    profileSwitching = false
+                    if (status == "applied") {
+                        videoProfile = profile
+                        videoFps = fps
+                    }
+                }
+            }
             override fun onFailure(reason: String) {
                 if (session.active === request) session.end(reason)
             }
         }
-        val next = RemotePeer(getApplication<Application>(), turn, listener, control)
+        val next = RemotePeer(getApplication<Application>(), turn, listener, control, videoProfile, videoFps)
         peer = next
         if (control) input = InputSender(
             enabled = { session.active === request && peer === next && allowInput },
@@ -190,6 +222,7 @@ class RemoteModel(app: Application) : AndroidViewModel(app) {
         peer = null
         unicodeInput = false
         keyboardOpen = false
+        profileSwitching = false
         waiting = false
         controlling = false
         ready = false

@@ -2,7 +2,7 @@
 
 在手机上查看并操作一台运行豆角远程协助插件的 Windows 电脑。手机仅作控制端。普通远程协助由电脑使用者逐次确认。自己的电脑还可以明确授权已绑定的手机，以指定权限和屏幕连接。
 
-[0.12.3](https://github.com/newbee7955/doujiao-remote-android/releases/tag/v0.12.3) 修复了手机端键盘弹出后英文、数字和候选确认文字未发到电脑，以及放大桌面后单指平移画面卡顿的问题。请与 [Windows 1.4.4](https://github.com/newbee7955/djtools/releases/tag/v1.4.4) 一起升级。已有授权仍然有效，无需升级信令服务。打包、部署和运维请参阅[通用运维手册](https://github.com/newbee7955/djtools/blob/v1.4.4/docs/operations/remote-assist.md)。
+[0.13.0](https://github.com/newbee7955/doujiao-remote-android/releases/tag/v0.13.0) 采用全新极光青白 UI 视觉与三标签导航，重写手机端远程输入栏（所见即所得直输/整句模式 + 快捷修饰键与方向键栏，彻底解决中英文无法输入电脑的问题），并在设置页和控屏顶栏新增画质（原画 / 1080p / 720p / 540p）与帧率（15 / 30 / 60 fps）实时切换。请与 [Windows 1.4.6](https://github.com/newbee7955/djtools/releases/tag/v1.4.6) 一起升级（修复电脑端输入焦点击活、后台/最小化漏弹远程同意窗等问题）。已有授权仍然有效，无需升级信令服务。打包、部署和运维请参阅[通用运维手册](https://github.com/newbee7955/djtools/blob/v1.4.6/docs/operations/remote-assist.md)。
 
 **0.12.0 将首页分为「设备」「手动连接」「账号与设置」。** 日常从「设备」连接自己的电脑。「手动连接」用于输入对方提供的设备码。「账号与设置」集中管理信令地址、邮箱账号、绑定设备和授权。配套 Windows 1.4.1 可在电脑忙碌时立即收到原因。 使用这些功能需配套 Windows 1.4.0 或更新版本，并连接支持账号功能的信令服务。邮箱注册和密码找回需要服务器已启用邮件发送。连接后显示实际授权、P2P 直连或 TURN 中继，并在统计可用时显示往返延迟与帧率。点击「断开」结束协助，点击「账号与设置 → 断开信令」关闭信令连接。
 

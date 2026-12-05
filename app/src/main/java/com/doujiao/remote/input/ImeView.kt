@@ -7,6 +7,8 @@ import android.view.KeyEvent
 import android.view.View
 import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.ExtractedText
+import android.view.inputmethod.ExtractedTextRequest
 import android.view.inputmethod.InputMethodManager
 import android.view.inputmethod.TextAttribute
 import androidx.annotation.RequiresApi
@@ -70,9 +72,9 @@ internal class ImeView(
 }
 
 internal open class RemoteInputConnection(
-    view: View, private val sender: InputSender, private val unicode: Boolean,
+    private val targetView: View, private val sender: InputSender, private val unicode: Boolean,
     private val failed: () -> Unit
-) : BaseInputConnection(view, true) {
+) : BaseInputConnection(targetView, true) {
     private var active = true
 
     fun invalidateInput() {
@@ -85,6 +87,17 @@ internal open class RemoteInputConnection(
             removeComposingSpans(it)
             it.clear()
             Selection.setSelection(it, 0)
+        }
+        targetView.context.getSystemService(InputMethodManager::class.java)?.updateSelection(targetView, 0, 0, -1, -1)
+    }
+
+    override fun getExtractedText(request: ExtractedTextRequest?, flags: Int): ExtractedText {
+        val text = editable?.toString().orEmpty()
+        return ExtractedText().apply {
+            this.text = text
+            startOffset = 0
+            selectionStart = Selection.getSelectionStart(editable).coerceAtLeast(0)
+            selectionEnd = Selection.getSelectionEnd(editable).coerceAtLeast(0)
         }
     }
 

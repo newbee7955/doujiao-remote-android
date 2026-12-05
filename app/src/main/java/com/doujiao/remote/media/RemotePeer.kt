@@ -23,7 +23,14 @@ import org.webrtc.VideoTrack
 import java.nio.ByteBuffer
 
 /** Owned by one approved session. Public calls and listener events run on the main thread. */
-class RemotePeer(context: Context, turn: TurnConfig?, val listener: Listener, private val control: Boolean) {
+class RemotePeer(
+    context: Context,
+    turn: TurnConfig?,
+    val listener: Listener,
+    private val control: Boolean,
+    initialProfile: VideoProfile = VideoProfile.P1080,
+    initialFps: Int = 60
+) {
     interface Listener {
         fun onLocalSignal(type: String, payload: JsonObject)
         fun onVideoSize(width: Int, height: Int)
@@ -34,6 +41,7 @@ class RemotePeer(context: Context, turn: TurnConfig?, val listener: Listener, pr
         fun onRoute(route: String)
         fun onImeSupport(supported: Boolean)
         fun onKeyboardFocus(seq: Long, editable: Boolean)
+        fun onProfileResult(profile: VideoProfile, fps: Int, status: String) {}
     }
 
     private val app = context.applicationContext
@@ -57,6 +65,9 @@ class RemotePeer(context: Context, turn: TurnConfig?, val listener: Listener, pr
     private val retryFrame = Runnable { requestFreshFrame() }
     private var displayId: String? = null
     private var route: String? = null
+    private var desiredProfile = initialProfile
+    private var desiredFps = VideoProfile.normalizeFps(initialFps)
+    private var profileRequestId = 0
     private val attempt = IceAttempt(com.doujiao.remote.BuildConfig.RELAY_TEST_ONLY)
     private var remoteIce = RemoteIce { peer?.addIceCandidate(it) }
     private var answerApplied = false
@@ -272,6 +283,21 @@ class RemotePeer(context: Context, turn: TurnConfig?, val listener: Listener, pr
         renderer.release()
     }
 
+    fun setVideoProfile(profile: VideoProfile, fps: Int) {
+        if (closed) return
+        desiredProfile = profile
+        desiredFps = VideoProfile.normalizeFps(fps)
+        sendDesiredProfile()
+    }
+
+    private fun sendDesiredProfile() {
+        val ch = reliable ?: return
+        if (closed || !channelOpen || ch.state() != DataChannel.State.OPEN) return
+        val id = ++profileRequestId
+        val payload = PeerWire.setProfile(id, desiredProfile, desiredFps)
+        ch.send(DataChannel.Buffer(ByteBuffer.wrap(payload.toByteArray(Charsets.UTF_8)), false))
+    }
+
     /** Called only for approved, gated input. Never replay motion after a blocked send. */
     fun sendInput(json: String, motion: Boolean): Boolean {
         if (closed || !channelOpen || !hasFrame || displayId == null) return false
@@ -296,6 +322,7 @@ class RemotePeer(context: Context, turn: TurnConfig?, val listener: Listener, pr
             when (reliable?.state()) {
                 DataChannel.State.OPEN -> if (!channelOpen) {
                     channelOpen = true
+                    sendDesiredProfile()
                     checkConnected()
                     requestFreshFrame()
                 }
@@ -307,7 +334,16 @@ class RemotePeer(context: Context, turn: TurnConfig?, val listener: Listener, pr
         override fun onMessage(buffer: DataChannel.Buffer) {
             // The native buffer is valid only until this callback returns.
             if (buffer.binary || buffer.data.remaining() !in 1..4096) return
-            val notice = PeerWire.notice(Charsets.UTF_8.decode(buffer.data).toString()) ?: return
+            val raw = Charsets.UTF_8.decode(buffer.data).toString()
+            PeerWire.profileResult(raw)?.let { ack ->
+                post {
+                    if (ack.requestId == profileRequestId) {
+                        listener.onProfileResult(VideoProfile.fromId(ack.profileId), ack.targetFps, ack.status)
+                    }
+                }
+                return
+            }
+            val notice = PeerWire.notice(raw) ?: return
             val id = notice.displayId
             post {
                 if (notice is PeerNotice.Focus) {

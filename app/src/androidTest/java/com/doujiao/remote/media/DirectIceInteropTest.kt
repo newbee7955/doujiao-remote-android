@@ -1,6 +1,10 @@
 package com.doujiao.remote.media
 
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.core.app.ActivityScenario
+import com.doujiao.remote.MainActivity
+import android.widget.FrameLayout
+import java.nio.ByteBuffer
 import com.doujiao.remote.signal.TurnConfig
 import com.google.gson.JsonObject
 import org.junit.Assert.*
@@ -17,12 +21,17 @@ class DirectIceInteropTest {
 
     @Test fun lateHostCandidatesConnectWithoutRestartingIce() = negotiate(deliver = true)
     @Test fun missingHostCandidatesStillTriggerOneBoundedTurnFallback() = negotiate(deliver = false)
+    @Test fun returningToAStaticDesktopDrawsAgainBeforeClicksCanReachTheSamePeer() = negotiate(deliver = true, resume = true)
 
-    private fun negotiate(deliver: Boolean) {
+    private fun negotiate(deliver: Boolean, resume: Boolean = false) {
         val offers = LinkedBlockingQueue<JsonObject>()
         val phoneCandidates = LinkedBlockingQueue<IceCandidate>()
         val desktopCandidates = LinkedBlockingQueue<IceCandidate>()
         val route = CompletableFuture<String>()
+        val ready = LinkedBlockingQueue<Boolean>()
+        val messages = LinkedBlockingQueue<String>()
+        val received = LinkedBlockingQueue<DataChannel>()
+        val scenario = if (resume) ActivityScenario.launch(MainActivity::class.java) else null
         val turn = TurnConfig(listOf("turn:127.0.0.1:9?transport=udp"), "test", "test")
         val phone = RemotePeer(instrument.targetContext, turn, object : RemotePeer.Listener {
             override fun onLocalSignal(type: String, payload: JsonObject) {
@@ -34,12 +43,12 @@ class DirectIceInteropTest {
             }
             override fun onFailure(reason: String) { route.completeExceptionally(AssertionError(reason)) }
             override fun onVideoSize(width: Int, height: Int) {}
-            override fun onReady() {}
+            override fun onReady() { ready.add(true) }
             override fun onDetached() {}
             override fun onDisplay(id: String) {}
             override fun onImeSupport(supported: Boolean) {}
             override fun onKeyboardFocus(seq: Long, editable: Boolean) {}
-        }, control = false)
+        }, control = resume)
         main { phone.start() }
         val egl = EglBase.create()
         val factory = PeerConnectionFactory.builder()
@@ -55,7 +64,16 @@ class DirectIceInteropTest {
             override fun onIceCandidatesRemoved(candidates: Array<out IceCandidate>) {}
             override fun onAddStream(stream: MediaStream) {}
             override fun onRemoveStream(stream: MediaStream) {}
-            override fun onDataChannel(channel: DataChannel) {}
+            override fun onDataChannel(channel: DataChannel) {
+                if (resume && channel.label() == "doujiao-input") {
+                    channel.registerObserver(object : DataChannel.Observer {
+                        override fun onStateChange() {}
+                        override fun onBufferedAmountChange(previous: Long) {}
+                        override fun onMessage(buffer: DataChannel.Buffer) { messages.add(Charsets.UTF_8.decode(buffer.data).toString()) }
+                    })
+                    received.add(channel)
+                }
+            }
             override fun onRenegotiationNeeded() {}
         }))
         val source = factory.createVideoSource(false)
@@ -91,6 +109,50 @@ class DirectIceInteropTest {
                 assertTrue(selected, selected.startsWith("P2P 直连"))
                 assertTrue(selected, Regex("手机 (host|prflx) / 电脑 (host|prflx)").containsMatchIn(selected))
                 assertTrue(offers.isEmpty())
+                if (scenario != null) {
+                    val ch = requireNotNull(received.poll(3,TimeUnit.SECONDS))
+                    fun send(s: String) = ch.send(DataChannel.Buffer(ByteBuffer.wrap(s.toByteArray()),false))
+                    assertTrue(send("""{"kind":"control","action":"display","displayId":"42"}"""))
+                    val click = """{"type":"pointer-button","button":"left","pressed":true,"seq":1,"displayId":"42"}"""
+                    fun mount() = scenario.onActivity { act ->
+                        val host = act.findViewById<FrameLayout>(android.R.id.content)
+                        val v = VideoTexture(act)
+                        host.addView(v,FrameLayout.LayoutParams(160,120))
+                        phone.attach(v)
+                    }
+                    fun sample(initial: Boolean = false) {
+                        // Cold MediaCodec startup on the emulator may take several seconds.
+                        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(if (initial) 20 else 8)
+                        do {
+                            val frame = VideoFrame(JavaI420Buffer.allocate(160,120),0,System.nanoTime())
+                            try { source.capturerObserver.onFrameCaptured(frame) } finally { frame.release() }
+                            if (ready.poll(150,TimeUnit.MILLISECONDS) == true) return
+                        } while (System.nanoTime() < deadline)
+                        fail(if (initial) "Decoder did not draw the initial desktop" else "No fresh draw on return")
+                    }
+                    source.capturerObserver.onCapturerStarted(true)
+                    mount(); sample(initial = true)
+                    main {
+                        phone.setVisible(false)
+                        assertFalse(phone.sendInput(click,false))
+                    }
+                    scenario.moveToState(androidx.lifecycle.Lifecycle.State.CREATED)
+                    ready.clear(); messages.clear()
+                    scenario.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
+                    main { phone.setVisible(true); assertFalse(phone.sendInput(click,false)) }
+                    mount()
+                    val msg = requireNotNull(messages.poll(4,TimeUnit.SECONDS)) { "No refresh request for static desktop on resume" }
+                    val request = com.google.gson.JsonParser.parseString(msg).asJsonObject
+                    assertEquals("request-frame",request["action"].asString)
+                    assertEquals("42",request["displayId"].asString)
+                    sample()
+                    main { assertTrue(phone.sendInput(click,false)) }
+                    val end = System.nanoTime() + TimeUnit.SECONDS.toNanos(4)
+                    var event: String?
+                    do { event=messages.poll(200,TimeUnit.MILLISECONDS) } while (event!=click && System.nanoTime()<end)
+                    assertEquals(click,event)
+                    assertTrue(offers.isEmpty())
+                }
             } else {
                 val fallback = requireNotNull(offers.poll(14, TimeUnit.SECONDS)) { "No fallback after direct deadline" }
                 assertEquals(1, fallback["iceGeneration"].asInt)
@@ -98,6 +160,7 @@ class DirectIceInteropTest {
             }
         } finally {
             main { phone.close() }
+            scenario?.close()
             answerer.dispose()
             track.dispose()
             source.dispose()

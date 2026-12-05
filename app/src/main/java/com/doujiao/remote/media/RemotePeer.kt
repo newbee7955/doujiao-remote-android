@@ -53,6 +53,8 @@ class RemotePeer(context: Context, turn: TurnConfig?, val listener: Listener, pr
     private var answering = false
     private var channelOpen = false
     private var hasFrame = false
+    private var refreshAttempts = 0
+    private val retryFrame = Runnable { requestFreshFrame() }
     private var displayId: String? = null
     private var route: String? = null
     private val attempt = IceAttempt(com.doujiao.remote.BuildConfig.RELAY_TEST_ONLY)
@@ -204,6 +206,8 @@ class RemotePeer(context: Context, turn: TurnConfig?, val listener: Listener, pr
 
     private fun startRendering(renderer: VideoTexture) {
         val current = ++renderGeneration
+        refreshAttempts = 0
+        main.removeCallbacks(retryFrame)
         main.removeCallbacks(timeout)
         main.postDelayed(timeout, 30_000L)
         // Resume input only after an actual draw for this foreground interval.
@@ -211,10 +215,30 @@ class RemotePeer(context: Context, turn: TurnConfig?, val listener: Listener, pr
             post {
                 if (view !== renderer || !visible || renderGeneration != current) return@post
                 hasFrame = true
+                main.removeCallbacks(retryFrame)
                 checkConnected()
             }
         }
         video?.addSink(renderer)
+        requestFreshFrame()
+    }
+
+    // A stationary desktop may have no new DXGI samples after the old texture is retired.
+    // This message requests pixels on the already approved stream; only a draw opens input.
+    private fun requestFreshFrame() {
+        val id = displayId ?: return
+        val ch = reliable ?: return
+        if (closed || !visible || view == null || hasFrame || !channelOpen ||
+            refreshAttempts >= 3 || ch.state() != DataChannel.State.OPEN) return
+        val msg = JsonObject().apply {
+            addProperty("kind","control")
+            addProperty("action","request-frame")
+            addProperty("displayId",id)
+        }
+        refreshAttempts++
+        ch.send(DataChannel.Buffer(ByteBuffer.wrap(msg.toString().toByteArray(Charsets.UTF_8)),false))
+        main.removeCallbacks(retryFrame)
+        if (refreshAttempts < 3) main.postDelayed(retryFrame,1_500L)
     }
 
     fun setVisible(active: Boolean) {
@@ -222,6 +246,7 @@ class RemotePeer(context: Context, turn: TurnConfig?, val listener: Listener, pr
         visible = active
         if (!active) {
             ++renderGeneration
+            main.removeCallbacks(retryFrame)
             main.removeCallbacks(timeout)
             listener.onDetached()
             hasFrame = false
@@ -238,6 +263,7 @@ class RemotePeer(context: Context, turn: TurnConfig?, val listener: Listener, pr
 
     internal fun detach(renderer: VideoTexture) {
         if (view !== renderer) return
+        main.removeCallbacks(retryFrame)
         renderer.retireFrame()
         if (!closed) listener.onDetached()
         view = null
@@ -271,6 +297,7 @@ class RemotePeer(context: Context, turn: TurnConfig?, val listener: Listener, pr
                 DataChannel.State.OPEN -> if (!channelOpen) {
                     channelOpen = true
                     checkConnected()
+                    requestFreshFrame()
                 }
                 DataChannel.State.CLOSING, DataChannel.State.CLOSED -> fail("电脑已关闭协助通道")
                 else -> Unit
@@ -291,6 +318,7 @@ class RemotePeer(context: Context, turn: TurnConfig?, val listener: Listener, pr
                     listener.onImeSupport(control && notice is PeerNotice.Display && notice.imeText)
                     displayId = id
                     listener.onDisplay(id)
+                    requestFreshFrame()
                 } else if (displayId != id) {
                     fail("共享屏幕已更改，请重新请求")
                 }
@@ -389,6 +417,7 @@ class RemotePeer(context: Context, turn: TurnConfig?, val listener: Listener, pr
     fun close() {
         if (closed) return
         closed = true
+        main.removeCallbacks(retryFrame)
         main.removeCallbacks(directTimeout)
         main.removeCallbacks(timeout)
         main.removeCallbacks(pollStats)

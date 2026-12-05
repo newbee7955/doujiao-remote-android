@@ -110,7 +110,10 @@ class RemoteModel(app: Application) : AndroidViewModel(app) {
         approved = ::approved,
         ended = ::onEnded,
         media = { type, payload -> peer?.accept(type, payload) },
-        beforeEnd = { input?.close() }
+        beforeEnd = { input?.close() },
+        canRetryTrusted = { req -> foreground && lease?.let {
+            it.sessionId == req.id && it.id == req.accountLeaseId && it.guard.allowsMedia
+        } == true }
     )
 
     private fun approved(request: Request, control: Boolean) {

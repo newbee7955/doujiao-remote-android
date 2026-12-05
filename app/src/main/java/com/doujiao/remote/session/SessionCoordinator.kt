@@ -14,13 +14,21 @@ class SessionCoordinator(
     private val approved: (Request, Boolean) -> Unit,
     private val ended: (String) -> Unit,
     private val media: (String, JsonObject) -> Unit = { _, _ -> },
-    private val beforeEnd: () -> Unit = {}
+    private val beforeEnd: () -> Unit = {},
+    private val canRetryTrusted: (Request) -> Boolean = { false }
 ) {
     var active: Request? = null
         private set
     private var waiting = false
     private var ending = false
     private var cancelTimer: (() -> Unit)? = null
+    private val cancelRetries = mutableListOf<() -> Unit>()
+    private fun cancelWait() {
+        cancelTimer?.invoke()
+        cancelTimer = null
+        cancelRetries.forEach { it() }
+        cancelRetries.clear()
+    }
 
     fun request(own: String, device: String, pairing: String, control: Boolean,
                 sessionId: String = "s_" + UUID.randomUUID(), leaseId: String? = null) {
@@ -46,6 +54,16 @@ class SessionCoordinator(
         cancelTimer = schedule(45_000L) {
             if (active === request && waiting) end("电脑未在 45 秒内确认，请重新请求")
         }
+        if (leaseId != null && canRetryTrusted(request)) {
+            for (delay in listOf(4_000L, 10_000L)) cancelRetries += schedule(delay) {
+                if (active === request && waiting && canRetryTrusted(request)) {
+                    send("session-request", peer, payload.deepCopy().apply {
+                        addProperty("nonce", UUID.randomUUID().toString())
+                        addProperty("timestamp", System.currentTimeMillis())
+                    })
+                }
+            }
+        }
         send("session-request", peer, payload)
     }
 
@@ -67,9 +85,10 @@ class SessionCoordinator(
             }, false)
             "session-response" -> {
                 if (!waiting) return
+                if (payload.get("accepted") == JsonPrimitive(false) && payload.string("reason") == "peer-finishing" &&
+                    request.accountLeaseId != null && request.accountLeaseId == payload.string("accountLeaseId") && canRetryTrusted(request)) return
                 waiting = false
-                cancelTimer?.invoke()
-                cancelTimer = null
+                cancelWait()
                 if (payload.get("accepted") != JsonPrimitive(true)) {
                     val message = when (payload.string("reason")) {
                         "peer-busy" -> "电脑正忙，已有协助请求或会话，请稍后重试"
@@ -102,8 +121,7 @@ class SessionCoordinator(
         if (!waiting) beforeEnd()
         active = null
         waiting = false
-        cancelTimer?.invoke()
-        cancelTimer = null
+        cancelWait()
         if (notifyPeer) send("disconnect", request.peer, JsonObject().apply { addProperty("sessionId", request.id) })
         ended(message)
         ending = false

@@ -5,6 +5,47 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class SessionCoordinatorTest {
+    @Test fun retiredOrUnverifiedTrustedRequestCannotResend() {
+        val callbacks = mutableListOf<() -> Unit>()
+        var valid = true
+        val sent = mutableListOf<String>()
+        val s = SessionCoordinator({ kind, _, body -> if (kind == "session-request") sent += body["sessionId"].asString },
+            { delay, cb -> if (delay < 45_000L) callbacks += cb; {} }, { _, _ -> }, {}, canRetryTrusted = { valid })
+        s.request("123456789","987654321","",true,"old","lease1")
+        assertEquals(2, callbacks.size)
+        s.end("exit")
+        s.request("123456789","987654321","",true,"new","lease2")
+        callbacks.take(2).forEach { it() }
+        valid = false
+        callbacks.drop(2).forEach { it() }
+        assertEquals(listOf("old","new"),sent)
+        assertEquals("new",s.active?.id)
+    }
+    @Test fun trustedRequestLostDuringReconnectCanBeRetriedOnlyWhileStillWaitingForThatSession() {
+        val tasks = mutableListOf<Pair<Long, () -> Unit>>()
+        val requests = mutableListOf<JsonObject>()
+        val s = SessionCoordinator({ kind, _, p -> if (kind == "session-request") requests.add(p.deepCopy()) },
+            { delay, cb -> tasks.add(delay to cb); { tasks.remove(delay to cb); Unit } }, { _, _ -> }, {}, canRetryTrusted = { true })
+        s.request("123456789", "987654321", "", true, "first", "lease-one")
+        s.end("finished")
+        s.request("123456789", "987654321", "", true, "second", "lease-two")
+        s.receive("session-response", "987654321", JsonObject().apply {
+            addProperty("sessionId","second");addProperty("accepted",false)
+            addProperty("reason","peer-finishing");addProperty("accountLeaseId","lease-two")
+        })
+        val retry = tasks.firstOrNull { it.first in 1..10_000 }?.second
+        assertNotNull("No re-send before the trusted handshake deadline", retry)
+        retry!!.invoke()
+        assertEquals(listOf("first","second","second"), requests.map { it["sessionId"].asString })
+        assertEquals("lease-two", requests.last()["accountLeaseId"].asString)
+        assertEquals(requests[1]["permission"], requests.last()["permission"])
+        s.receive("session-response", "987654321", JsonObject().apply {
+            addProperty("sessionId","second");addProperty("accepted",true)
+            addProperty("permission","control");addProperty("accountLeaseId","lease-two")
+        })
+        retry()
+        assertEquals(3,requests.size)
+    }
     private val peer = "987 654 321"
     private val local = "123 456 789"
     private val outgoing = mutableListOf<Pair<String,JsonObject>>()

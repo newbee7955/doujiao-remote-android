@@ -8,6 +8,8 @@ import android.view.View
 import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
+import android.view.inputmethod.TextAttribute
+import androidx.annotation.RequiresApi
 
 /** A keyboard target without a visible editor. Only the IME's unfinished composition stays here. */
 internal class ImeView(
@@ -40,8 +42,17 @@ internal class ImeView(
         outAttrs.initialSelStart = 0
         outAttrs.initialSelEnd = 0
         connection?.invalidateInput()
-        return RemoteInputConnection(this, sender, unicode, failed).also { connection = it }
+        val next = if (android.os.Build.VERSION.SDK_INT >= 34)
+            ReplacingInputConnection(this, sender, unicode, failed)
+        else RemoteInputConnection(this, sender, unicode, failed)
+        connection = next
+        return next
     }
+
+    // Some keyboards deliver post-IME key events to the focused View, bypassing the
+    // InputConnection callbacks. Consume them here only when this editor is still focused.
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean =
+        (hasFocus() && connection?.sendKeyEvent(event) == true) || super.dispatchKeyEvent(event)
 
     fun dismiss() {
         connection?.invalidateInput()
@@ -58,7 +69,7 @@ internal class ImeView(
     }
 }
 
-internal class RemoteInputConnection(
+internal open class RemoteInputConnection(
     view: View, private val sender: InputSender, private val unicode: Boolean,
     private val failed: () -> Unit
 ) : BaseInputConnection(view, true) {
@@ -91,6 +102,14 @@ internal class RemoteInputConnection(
 
     override fun commitText(text: CharSequence?, newCursorPosition: Int) = commit(text?.toString().orEmpty())
 
+    // Android 14+ can confirm a candidate by replacing a range without calling commitText.
+    // This editor holds only the current composition. Never infer edits in remote text.
+    protected fun replaceDraft(start: Int, end: Int, text: CharSequence): Boolean {
+        val draft = editable ?: return false
+        if (!active || start !in 0..draft.length || end !in 0..draft.length) return false
+        return commit(draft.toString().replaceRange(minOf(start, end), maxOf(start, end), text))
+    }
+
     override fun finishComposingText(): Boolean {
         val value = editable?.toString().orEmpty()
         super.finishComposingText()
@@ -116,11 +135,17 @@ internal class RemoteInputConnection(
 
     override fun sendKeyEvent(event: KeyEvent): Boolean {
         if (!active) return false
-        if (event.action == KeyEvent.ACTION_UP) return true
-        if (event.action != KeyEvent.ACTION_DOWN) return false
+        @Suppress("DEPRECATION")
+        if (event.action == KeyEvent.ACTION_MULTIPLE && event.keyCode == KeyEvent.KEYCODE_UNKNOWN) {
+            return event.characters?.takeIf { it.isNotEmpty() }?.let(::commit) ?: false
+        }
+        if (event.action != KeyEvent.ACTION_UP && event.action != KeyEvent.ACTION_DOWN) return false
+        // Leave Android navigation, system keys and hardware shortcuts to their normal handlers.
+        if (event.isSystem || event.isCtrlPressed || event.isMetaPressed) return false
+        val down = event.action == KeyEvent.ACTION_DOWN
         val code = when (event.keyCode) {
-            KeyEvent.KEYCODE_DEL -> return deleteSurroundingText(1, 0)
-            KeyEvent.KEYCODE_FORWARD_DEL -> return deleteSurroundingText(0, 1)
+            KeyEvent.KEYCODE_DEL -> return !down || deleteSurroundingText(1, 0)
+            KeyEvent.KEYCODE_FORWARD_DEL -> return !down || deleteSurroundingText(0, 1)
             KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> "Enter"
             KeyEvent.KEYCODE_TAB -> "Tab"
             KeyEvent.KEYCODE_DPAD_LEFT -> "ArrowLeft"
@@ -129,9 +154,19 @@ internal class RemoteInputConnection(
             KeyEvent.KEYCODE_DPAD_DOWN -> "ArrowDown"
             else -> {
                 val point = event.unicodeChar
-                return point > 0 && Character.isValidCodePoint(point) && commit(String(Character.toChars(point)))
+                return point > 0 && Character.isValidCodePoint(point) &&
+                    (!down || commit(String(Character.toChars(point))))
             }
         }
-        return sender.chord(code)
+        return !down || sender.chord(code)
     }
+}
+
+@RequiresApi(34)
+private class ReplacingInputConnection(
+    view: View, sender: InputSender, unicode: Boolean, failed: () -> Unit
+) : RemoteInputConnection(view, sender, unicode, failed) {
+    override fun replaceText(
+        start: Int, end: Int, text: CharSequence, newCursorPosition: Int, textAttribute: TextAttribute?
+    ) = replaceDraft(start, end, text)
 }

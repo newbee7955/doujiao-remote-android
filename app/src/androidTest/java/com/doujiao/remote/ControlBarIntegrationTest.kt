@@ -41,6 +41,42 @@ class ControlBarIntegrationTest {
 
     private fun tap(title: String) = rule.onNodeWithText(title).assertIsDisplayed().performClick()
 
+    @Test fun viewDispatchedLettersAndDigitsReachTheRemoteOnce() {
+        tap("键盘")
+        rule.runOnIdle {
+            val editor = rule.activity.currentFocus as ImeView
+            // Soft keyboards and hardware devices can dispatch post-IME keys to the View.
+            for (code in listOf(KeyEvent.KEYCODE_A, KeyEvent.KEYCODE_3)) {
+                assertTrue(editor.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, code)))
+                assertTrue(editor.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, code)))
+            }
+            @Suppress("DEPRECATION")
+            val characters = KeyEvent(android.os.SystemClock.uptimeMillis(), "中文", 0, 0)
+            assertTrue(editor.dispatchKeyEvent(characters))
+            assertEquals("a3中文", transfers.joinToString(""))
+            assertFalse(editor.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_VOLUME_UP)))
+        }
+    }
+
+    @androidx.test.filters.SdkSuppress(minSdkVersion = 34)
+    @Test fun replacingImeDraftCommitsWithoutWaitingForAnotherKey() {
+        tap("键盘")
+        rule.runOnIdle {
+            val ime = (rule.activity.currentFocus as ImeView).onCreateInputConnection(EditorInfo())
+            ime.setComposingText("ni", 1)
+            assertTrue(ime.replaceText(0, 2, "你3", 1, null))
+            assertEquals(listOf("你3"), transfers)
+            assertEquals(0, requireNotNull(ime.editable).length)
+            ime.finishComposingText()
+            assertEquals(listOf("你3"), transfers)
+            ime.setComposingText("aXX9", 1)
+            assertTrue(ime.replaceText(3, 1, "b", 1, null))
+            assertEquals(listOf("你3", "ab9"), transfers)
+            ime.invalidateInput()
+            assertFalse(ime.replaceText(0, 0, "late", 1, null))
+        }
+    }
+
     @Test fun shortcutsSendOneChordAndReleaseModifiers() {
         tap("快捷键")
         tap("Alt+Tab")

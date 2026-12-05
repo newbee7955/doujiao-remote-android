@@ -10,10 +10,14 @@ import org.webrtc.GlRectDrawer
 import org.webrtc.VideoFrame
 import org.webrtc.VideoSink
 
-/** The decoder draws into a video-sized buffer. Pinching changes only the texture matrix. */
+/** The decoder draws into a video-sized buffer. Gesture updates move the composited view. */
 internal class VideoTexture(context: Context) : TextureView(context), VideoSink, TextureView.SurfaceTextureListener {
     private val egl = EglRenderer("Desktop")
-    private val matrix = Matrix()
+    private val fitMatrix = Matrix()
+    private var fitWidth = -1
+    private var fitHeight = -1
+    private var fittedVideoWidth = -1f
+    private var fittedVideoHeight = -1f
     private var active = false
     private var notifySize: ((Int, Int) -> Unit)? = null
     private var videoWidth = 0
@@ -63,9 +67,25 @@ internal class VideoTexture(context: Context) : TextureView(context), VideoSink,
     private fun applyTransform() {
         val v = viewport ?: return
         if (width <= 0 || height <= 0 || v.renderedWidth <= 0 || v.renderedHeight <= 0) return
-        matrix.setScale(v.renderedWidth / width, v.renderedHeight / height)
-        matrix.postTranslate(v.left, v.top)
-        setTransform(matrix)
+        if (fitWidth != width || fitHeight != height ||
+            fittedVideoWidth != v.baseWidth || fittedVideoHeight != v.baseHeight) {
+            fitWidth = width
+            fitHeight = height
+            fittedVideoWidth = v.baseWidth
+            fittedVideoHeight = v.baseHeight
+            fitMatrix.setScale(v.baseWidth / width, v.baseHeight / height)
+            fitMatrix.postTranslate((width - v.baseWidth) / 2, (height - v.baseHeight) / 2)
+            setTransform(fitMatrix)
+        }
+        scaleX = v.zoom
+        scaleY = v.zoom
+        translationX = v.dx
+        translationY = v.dy
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        applyTransform()
     }
 
     override fun onSurfaceTextureAvailable(texture: SurfaceTexture, width: Int, height: Int) {

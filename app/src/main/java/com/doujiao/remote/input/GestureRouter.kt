@@ -112,9 +112,11 @@ suspend fun PointerInputScope.routeGestures(
                         }
                     }
                 } else if (!multi && change != null && (start != null || mode == MouseMode.DIRECT)) {
-                    val delta = change.position - change.previousPosition
-                    if (!moved && (change.position - down.position).getDistance() > slop) {
+                    val travel = change.position - down.position
+                    var delta = change.position - change.previousPosition
+                    if (!moved && travel.getDistance() > slop) {
                         moved = true
+                        delta = travel
                         if (sender != null && second && start != null) {
                             sender.button(point.first, point.second, true)
                             dragging = true

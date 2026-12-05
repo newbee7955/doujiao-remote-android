@@ -29,6 +29,32 @@ import com.doujiao.remote.media.Viewport
 import com.doujiao.remote.session.RemoteModel
 import com.doujiao.remote.media.VideoTexture
 
+/** Direct manipulation on the UI thread. Only the optional cursor overlay observes crop changes. */
+private class ViewerViewport(private var fit: Viewport) {
+    var current by mutableStateOf(fit)
+        private set
+    private var video: VideoTexture? = null
+
+    fun attach(view: VideoTexture) {
+        video = view
+        view.viewport = current
+    }
+
+    fun detach(view: VideoTexture) { if (video === view) video = null }
+
+    fun resize(next: Viewport) {
+        if (fit == next || next.baseWidth <= 0 || next.baseHeight <= 0) return
+        fit = next
+        update(current.refit(next))
+    }
+
+    fun update(next: Viewport) {
+        if (next == current) return
+        current = next
+        video?.viewport = next
+    }
+}
+
 @Composable
 fun ViewerScreen(model: RemoteModel, peer: RemotePeer) {
     var confirmExit by remember(peer) { mutableStateOf(false) }
@@ -58,9 +84,8 @@ fun ViewerScreen(model: RemoteModel, peer: RemotePeer) {
     val fit = remember(area, model.frame) {
         Viewport.fit(area.width, area.height, model.frame.first, model.frame.second)
     }
-    var crop by remember(peer) { mutableStateOf(fit) }
-    var viewport by remember(fit) { mutableStateOf(crop.refit(fit)) }
-    SideEffect { if (viewport.renderedWidth > 0) crop = viewport }
+    val viewState = remember(peer) { ViewerViewport(fit) }
+    SideEffect { viewState.resize(fit) }
     var mode by remember { mutableStateOf(MouseMode.DIRECT) }
     var cursor by remember { mutableStateOf(0.5f to 0.5f) }
     val sender = model.input?.takeIf { model.allowInput }
@@ -76,7 +101,7 @@ fun ViewerScreen(model: RemoteModel, peer: RemotePeer) {
                 if (model.route.isNotBlank()) Text(model.route, color = Color(0xFFB9EBDD),
                     style = MaterialTheme.typography.labelSmall)
             }
-            TextButton(onClick = { viewport = fit }) { Text("复位", color = Color.White) }
+            TextButton(onClick = { viewState.update(fit) }) { Text("复位", color = Color.White) }
             FilledTonalButton(onClick = model::disconnect,
                 colors = ButtonDefaults.filledTonalButtonColors(containerColor = Color(0xFFA52C36), contentColor = Color.White)) {
                 Text("断开")
@@ -84,19 +109,19 @@ fun ViewerScreen(model: RemoteModel, peer: RemotePeer) {
         }
         Box(Modifier.weight(1f).fillMaxWidth().background(Color.Black).clipToBounds()
             .onSizeChanged { area = it }
-            .pointerInput(fit, sender, mode) {
+            .pointerInput(viewState, fit, sender, mode) {
                 routeGestures(sender, if (sender == null) MouseMode.DIRECT else mode,
-                    { viewport }, { viewport = it }, { viewport.visible(cursor) }, { cursor = it })
+                    { viewState.current }, viewState::update, { viewState.current.visible(cursor) }, { cursor = it })
             }, contentAlignment = Alignment.Center) {
             ValidatedVideo(model.videoAllowed, model.videoGeneration, model.ready) {
                 AndroidView(
-                    factory = { context -> VideoTexture(context).also(peer::attach) },
-                    onRelease = peer::detach,
-                    modifier = Modifier.fillMaxSize(),
-                    update = { it.viewport = viewport }
+                    factory = { context -> VideoTexture(context).also { viewState.attach(it); peer.attach(it) } },
+                    onRelease = { viewState.detach(it); peer.detach(it) },
+                    modifier = Modifier.fillMaxSize()
                 )
             }
             if (sender != null && mode == MouseMode.PAD) Canvas(Modifier.fillMaxSize()) {
+                val viewport = viewState.current
                 val visible = viewport.visible(cursor)
                 val pos = Offset(viewport.left + viewport.renderedWidth * visible.first,
                     viewport.top + viewport.renderedHeight * visible.second)

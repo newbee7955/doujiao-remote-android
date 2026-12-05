@@ -9,6 +9,25 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class VideoTextureTest {
+    @Test fun consecutivePanFramesReuseTheSameVideoTextureTransform() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                val video = VideoTexture(activity)
+                video.layout(0, 0, 800, 600)
+                var viewport = Viewport.fit(800, 600, 1920, 1080).centerZoom(3f)
+                video.viewport = viewport
+                val initial = video.getTransform(null)
+                repeat(100) {
+                    viewport = viewport.pan(2f, 1f)
+                    video.viewport = viewport
+                    assertEquals(initial, video.getTransform(null))
+                    assertEquals(viewport.dx, video.translationX, .01f)
+                    assertEquals(viewport.dy, video.translationY, .01f)
+                }
+            }
+        }
+    }
+
     @Test fun retiringTextureImmediatelyHidesAnyPreviouslyDrawnNativeBuffer() {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             scenario.onActivity { activity ->
@@ -33,6 +52,7 @@ class VideoTextureTest {
                     video.viewport = crop
                     val rect = RectF(0f, 0f, width.toFloat(), height.toFloat())
                     video.getTransform(null).mapRect(rect)
+                    video.matrix.mapRect(rect)
                     assertEquals(width, video.width)
                     assertEquals(height, video.height)
                     assertEquals(crop.left, rect.left, .01f)

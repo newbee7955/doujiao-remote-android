@@ -3,6 +3,8 @@ package com.doujiao.remote.media
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.core.app.ActivityScenario
 import com.doujiao.remote.MainActivity
+import com.doujiao.remote.input.ImeView
+import com.doujiao.remote.input.InputSender
 import android.widget.FrameLayout
 import java.nio.ByteBuffer
 import com.doujiao.remote.signal.TurnConfig
@@ -30,6 +32,7 @@ class DirectIceInteropTest {
         val route = CompletableFuture<String>()
         val ready = LinkedBlockingQueue<Boolean>()
         val messages = LinkedBlockingQueue<String>()
+        val imeSupported = CompletableFuture<Boolean>()
         val received = LinkedBlockingQueue<DataChannel>()
         val scenario = if (resume) ActivityScenario.launch(MainActivity::class.java) else null
         val turn = TurnConfig(listOf("turn:127.0.0.1:9?transport=udp"), "test", "test")
@@ -46,7 +49,7 @@ class DirectIceInteropTest {
             override fun onReady() { ready.add(true) }
             override fun onDetached() {}
             override fun onDisplay(id: String) {}
-            override fun onImeSupport(supported: Boolean) {}
+            override fun onImeSupport(supported: Boolean) { imeSupported.complete(supported) }
             override fun onKeyboardFocus(seq: Long, editable: Boolean) {}
         }, control = resume)
         main { phone.start() }
@@ -112,8 +115,9 @@ class DirectIceInteropTest {
                 if (scenario != null) {
                     val ch = requireNotNull(received.poll(3,TimeUnit.SECONDS))
                     fun send(s: String) = ch.send(DataChannel.Buffer(ByteBuffer.wrap(s.toByteArray()),false))
-                    assertTrue(send("""{"kind":"control","action":"display","displayId":"42"}"""))
-                    val click = """{"type":"pointer-button","button":"left","pressed":true,"seq":1,"displayId":"42"}"""
+                    assertTrue(send("""{"kind":"control","action":"display","displayId":"42","imeText":true}"""))
+                    assertTrue(imeSupported.get(3, TimeUnit.SECONDS))
+                    val click = """{"type":"pointer-button","button":"left","pressed":true,"seq":0,"displayId":"42"}"""
                     fun mount() = scenario.onActivity { act ->
                         val host = act.findViewById<FrameLayout>(android.R.id.content)
                         val v = VideoTexture(act)
@@ -151,6 +155,43 @@ class DirectIceInteropTest {
                     var event: String?
                     do { event=messages.poll(200,TimeUnit.MILLISECONDS) } while (event!=click && System.nanoTime()<end)
                     assertEquals(click,event)
+                    val sender = InputSender({ true }, { "42" }, phone::sendInput, { _, _ -> {} })
+                    lateinit var editor: ImeView
+                    scenario.onActivity { act ->
+                        editor = ImeView(act, sender, true) { fail("IME send failed") }
+                        act.findViewById<FrameLayout>(android.R.id.content).addView(editor, FrameLayout.LayoutParams(3,3))
+                        assertTrue(editor.requestFocus())
+                    }
+                    instrument.waitForIdleSync()
+                    instrument.sendStringSync("a3Z9")
+                    main {
+                        assertTrue(editor.hasFocus())
+                        val ic = editor.onCreateInputConnection(android.view.inputmethod.EditorInfo())
+                        ic.setComposingText("zhong", 1)
+                        if (android.os.Build.VERSION.SDK_INT >= 34) assertTrue(ic.replaceText(0, 5, "中文🙂", 1, null))
+                        else assertTrue(ic.commitText("中文🙂", 1))
+                        assertTrue(ic.finishComposingText())
+                    }
+                    val expected = "a3Z9中文🙂"
+                    val typed = StringBuilder()
+                    val frames = mutableListOf<String>()
+                    val textDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+                    var seq = 0L
+                    while (typed.length < expected.length && System.nanoTime() < textDeadline) {
+                        val raw = messages.poll(200, TimeUnit.MILLISECONDS) ?: continue
+                        val msg = com.google.gson.JsonParser.parseString(raw).asJsonObject
+                        if (msg["type"]?.asString != "text") continue
+                        assertEquals("42", msg["displayId"].asString)
+                        assertTrue(msg["seq"].asLong > seq)
+                        seq = msg["seq"].asLong
+                        typed.append(msg["text"].asString)
+                        frames.add(raw)
+                    }
+                    assertEquals(expected, typed.toString())
+                    // Optional interop fixture, written only after verifying our synthetic test input.
+                    if (InstrumentationRegistry.getArguments().getString("exportSyntheticFrames") == "true") {
+                        java.io.File(instrument.targetContext.cacheDir, "interop-ime.jsonl").writeText(frames.joinToString("\n"))
+                    }
                     assertTrue(offers.isEmpty())
                 }
             } else {

@@ -121,6 +121,19 @@ class GestureIntegrationTest {
         }
     }
 
+    @Test fun slowSingleFingerPanKeepsTheInitialTravelWithoutRemoteEvents() {
+        rule.runOnIdle { viewport = viewport.centerZoom(3f) }
+        surface.performTouchInput {
+            down(center)
+            repeat(50) { moveBy(Offset(2f, 0f)) }
+            up()
+        }
+        rule.runOnIdle {
+            assertEquals(100f, viewport.dx, .01f)
+            assertTrue(sent.isEmpty())
+        }
+    }
+
     @Test fun longPressIsRightClickAndReleases() {
         surface.performTouchInput { down(center); advanceEventTime(900); up() }
         rule.runOnIdle {
